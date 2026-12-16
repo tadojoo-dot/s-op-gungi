@@ -219,21 +219,24 @@ export function readPrevMonths(prevPaths, base = LIVE_BASE, curYearMonth = null,
     .map(p => ({ name: path.basename(p), bin: fs.readFileSync(p).toString('binary') }));
   const months = browser.run(`(function(){
     // 생산처 맵은 **당월 파일**의 다이소 마스터에서 온다 — 두 달을 같은 기준으로 묶기 위해서다.
-    let srcMap=null, currentPkgMap=null;
+    let srcMap=null, currentPkgMap=null, managedAgingGroups=false;
     if(__srcBin){
       const cw=XLSX.read(__srcBin,{type:'binary'});
       const dm=cw.SheetNames.find(n=>String(n).replace(/\s/g,'')==='다이소마스터');
       if(dm) srcMap=parseDaisoMasterSheet(cw.Sheets[dm]).plantByMaterial;
-      if(__remapPkgToCurrent){
-        const ref=findSheetName(cw,'기준정보');
-        if(ref) currentPkgMap=parsePkgGroupMap(cw.Sheets[ref]);
+      const currentRef=findSheetName(cw,'기준정보');
+      if(currentRef){
+        const cfg=readAgingPkgConfig(cw.Sheets[currentRef],parsePkgGroupMap(cw.Sheets[currentRef]));
+        managedAgingGroups=cfg.managed;
+        if(__remapPkgToCurrent||cfg.managed) currentPkgMap=cfg.map;
       }
     }
     const byYm=new Map();   // 기준월 → 그 달을 대표하는 원장 시트
     __bins.forEach(f=>{
       const wb=XLSX.read(f.bin,{type:'binary'});
       const refSheet=findSheetName(wb,'기준정보');
-      const pkgMap=refSheet?parsePkgGroupMap(wb.Sheets[refSheet]):null;
+      const wsRef=refSheet?wb.Sheets[refSheet]:null;
+      const pkgMap=readAgingPkgConfig(wsRef,wsRef?parsePkgGroupMap(wsRef):null).map;
       // ⚠ **파일 하나당 한 달만 쓴다** (2026-08-18 사용자 지시: "6월 날려").
       //   26/7 파일은 기초재고=6/1, 현재고=7/8이라 두 달을 담고 있지만, 6/1은 그 파일이 대표하는 달이 아니다.
       //   그 파일이 말하는 달(= 당월보다 앞서면서 가장 최근인 원장) 하나만 고른다.
@@ -249,14 +252,15 @@ export function readPrevMonths(prevPaths, base = LIVE_BASE, curYearMonth = null,
       byYm.set(pick.ym,{name:pick.name,sheet:pick.sheet,ym:pick.ym,file:f.name,ws:pick.ws,pkgMap});
     });
     const out=[...byYm.values()].sort((a,b)=>b.ym.localeCompare(a.ym)).map(m=>{
-      // 이번 달 한정 보정: 당월 품목군을 우선하고, 당월에 없는 옛 자재만 과거 맵으로 보완한다.
-      const effectivePkgMap=currentPkgMap?Object.assign({},m.pkgMap||{},currentPkgMap):m.pkgMap;
+      // 관리용 J열을 쓰면 과거 원장에만 있는 자재도 집계에는 남기되, 과거 품목군은 섞지 않는다.
+      const previousFallback=managedAgingGroups?Object.fromEntries(Object.keys(m.pkgMap||{}).map(code=>[code,'미분류'])):m.pkgMap;
+      const effectivePkgMap=currentPkgMap?Object.assign({},previousFallback||{},currentPkgMap):m.pkgMap;
       const p=parseInventory(m.ws,effectivePkgMap,srcMap);
       const snap=buildPkgSnapshot(p.pkgAgg,parseBaseLabel(m.ws),m.ym,p.pkgAggBySrc);
       if(!snap) return null;
       snap.sheet=m.sheet; snap.file=m.file;
       snap.srcFrom=__srcBin?'당월 마스터':'(생산처 분해 없음)';
-      snap.pkgFrom=currentPkgMap?'당월 기준정보(자재코드 재매칭)':'해당 월 기준정보';
+      snap.pkgFrom=currentPkgMap?(managedAgingGroups?'당월 기준정보 J열(자재코드 재매칭)':'당월 기준정보(자재코드 재매칭)'):'해당 월 기준정보';
       // ①탭 월 필터용 매트릭스. 과거월 파일도 원장 전체를 갖고 있어 당월과 **똑같은 수준**으로 볼 수 있다
       //   (채널 4개·수량·SKU 드릴다운·생산처 필터 전부). 현황 시트 요약과는 다른 소스다.
       snap.month={

@@ -1007,7 +1007,7 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
     <div class="sec-body flush" style="overflow-x:auto;">
       <table class="base" id="pkgDeltaTbl"></table>
       <div style="margin:8px 16px 12px;font-size:10.5px;color:var(--muted);">
-        ※ 품목군은 기준정보 시트의 자재코드별 품목군 · 금액은 재고Aging리포트와 같은 기준(가용+품질검사+보류 합산)
+        ※ 품목군은 <span id="agingPkgSourceNote">기준정보 시트의 자재코드별 품목군</span> · 금액은 재고Aging리포트와 같은 기준(가용+품질검사+보류 합산)
       </div>
     </div>
   </div>
@@ -2552,9 +2552,11 @@ function handleUpload(file){
       if(result.price_override){
         warnings.push(`단가 정정표 ${result.price_override.mats.toLocaleString()}개 품목 우선 적용`);
       }
-      // 품목군은 현재고 시트에 없고 기준정보 시트에만 있다 → parseInventory보다 먼저 읽어서 넘긴다
+      // Aging은 관리용 J열, 영업 판매계획은 SF 상세의 품목군으로 각각 집계한다.
       const pkgRefSheet=findSheetName(wb,'기준정보');
       const pkgMap=pkgRefSheet?parsePkgGroupMap(wb.Sheets[pkgRefSheet]):null;
+      const agingPkg=readAgingPkgConfig(pkgRefSheet?wb.Sheets[pkgRefSheet]:null,pkgMap);
+      result.aging_pkg_source=agingPkg.managed?'기준정보 J열':'기준정보 품목군';
       const hierarchyMap=pkgRefSheet?parseHierarchyMap(wb.Sheets[pkgRefSheet]):null;
       result.hierarchy_by_mat=hierarchyMap||null;
       result.psi_item_status_by_mat=parsePsiItemStatusWorkbook(wb)||PSI_ITEM_STATUS_INPUT||UPLOADED?.psi_item_status_by_mat||null;
@@ -2575,7 +2577,7 @@ function handleUpload(file){
         // 여기서 순서를 바꾸면(마스터 파싱을 통째로 위로 올리면) 다른 경로에 영향이 간다.
         const dmSheet=wb.SheetNames.find(n=>String(n).replace(/\s/g,'')==='다이소마스터');
         const srcMap=dmSheet?parseDaisoMasterSheet(wb.Sheets[dmSheet]).plantByMaterial:null;
-        const p=parseInventory(wb.Sheets[invSheet],pkgMap,srcMap,hierarchyMap);
+        const p=parseInventory(wb.Sheets[invSheet],agingPkg.map,srcMap,hierarchyMap);
         const totalAmt=sumNestedAging(p.ch_amt);
         if(totalAmt<=0){
           warnings.push(`${invSheet}: 원장 기준 SKU 드릴다운 금액 0원 (${inventoryStatsText(p.stats)}) · 당월 AGING 차트는 현황 시트 기준으로 반영`);
@@ -3084,6 +3086,27 @@ function parsePkgGroupMap(ws){
     });
   });
   return Object.keys(map).length?map:null;
+}
+
+const AGING_MANAGED_GROUP_HEADER='Aging 품목군';
+function readAgingPkgConfig(ws,fallback=null){
+  if(!ws) return {managed:false,map:fallback};
+  let header=0;
+  for(let i=1;i<=10;i++){
+    if(String(ws['G'+i]?.v||'').trim()==='자재코드'&&String(ws['J'+i]?.v||'').trim()===AGING_MANAGED_GROUP_HEADER){
+      header=i;
+      break;
+    }
+  }
+  if(!header) return {managed:false,map:fallback};
+  const map=Object.create(null);
+  const end=XLSX.utils.decode_range(ws['!ref']).e.r+1;
+  for(let i=header+1;i<=end;i++){
+    const code=String(ws['G'+i]?.v||'').trim();
+    if(!/^\d+$/.test(code)||Object.hasOwn(map,code)) continue;
+    map[code]=String(ws['J'+i]?.v||'').trim()||'미분류';
+  }
+  return {managed:true,map};
 }
 
 // 기준정보의 품목 계층(S/A/B/C/N). 열 위치가 월별로 밀려도 헤더 이름으로 찾는다.
@@ -5945,6 +5968,8 @@ function renderPkgDelta(){
   const tbl=document.getElementById('pkgDeltaTbl');
   if(!card||!tbl) return;
   const cur=UPLOADED?.pkg_snapshot, prev=UPLOADED?.pkg_prev;
+  const sourceNote=document.getElementById('agingPkgSourceNote');
+  if(sourceNote) sourceNote.textContent=UPLOADED?.aging_pkg_source==='기준정보 J열'?'기준정보 J열(Aging 품목군)':'기준정보 시트의 자재코드별 품목군';
   if(!cur?.byPkg||!prev?.byPkg){card.style.display='none';return;}
   card.style.display='';
   const unitTxt=pkgDeltaUnit==='amt'?'':'개';

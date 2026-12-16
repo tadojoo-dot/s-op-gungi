@@ -336,8 +336,8 @@ if (!codeOnly) {
       //   어느 파일의 어느 시트가 그 달을 대표하는지 여기서 이미 정해졌으므로 그 결정을 그대로 넘긴다.
       prevMonthRecords = months.map(m => ({ yearmonth: m.yearmonth, sheet: m.sheet, file: m.file, label: m.label }));
       // 품목군 전월대비 카드는 **바로 앞 달** 하나만 쓴다(readPrevMonths가 최신순으로 준다).
-      prevPkg = livePkgSnapshot || months[0] || null;
-      if (livePkgSnapshot) say(`전월 스냅샷을 라이브에서 이어받았습니다 (${livePkgSnapshot.yearmonth} 기준일 ${livePkgSnapshot.label} · ${livePkgSnapshot.total.a.toFixed(2)}억)`);
+      prevPkg = months[0]?.pkgFrom?.includes('기준정보 J열') ? months[0] : livePkgSnapshot || months[0] || null;
+      if (prevPkg === livePkgSnapshot && livePkgSnapshot) say(`전월 스냅샷을 라이브에서 이어받았습니다 (${livePkgSnapshot.yearmonth} 기준일 ${livePkgSnapshot.label} · ${livePkgSnapshot.total.a.toFixed(2)}억)`);
       if (prevPkg) prevPkg.months = months.map(m => m.month);
       else say('⚠ 과거 파일에서 품목군 집계를 얻지 못했습니다 — 전월대비 표는 표시되지 않습니다');
     } catch (e) {
