@@ -511,6 +511,7 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .sp-table thead .sp-total-row td{background:#dfe5f2;font-weight:900;border-top:2px solid #717b96;border-bottom:2px solid #717b96;}
 .sp-table .sp-goal-row td{background:var(--green-lt);font-weight:900;}
 .sp-table .sp-goal-rate-row td{background:#fffaf1;font-weight:900;}
+.sp-table .sp-wape-row td{background:#f0f3fb;font-weight:800;color:var(--navy);text-align:right;}
 .sp-table thead tr.sp-summary-row:last-child td{border-bottom:3px solid #4f5870;}
 .sp-sim{margin-top:14px;border:1px solid var(--border);border-radius:8px;background:#fff;padding:12px 14px;}
 .sp-sim-title{font-size:14px;font-weight:900;color:var(--navy);margin-bottom:8px;}
@@ -8945,8 +8946,7 @@ const CHWAPE_DEFAULT_SORT=[{key:'plan',dir:'desc',label:'계획규모'}];
 // 채널별 오차율 표에 그릴 월 수. 12개월을 다 그리면 가로로 훑기 어렵다는 판단(2026-08-18).
 // 값만 바꾸면 늘어난다 — 데이터는 전 구간이 계속 살아 있다.
 const CHWAPE_MONTHS_SHOWN=2;
-function buildChannelWape(){
-  const hit=hitTrendSource();
+function buildChannelWape(hit=hitTrendSource()){
   if(!hit?.byMonth) return null;
   const months=[];
   const byCh=new Map();
@@ -10598,6 +10598,26 @@ function spGoalRowsHtml(totalSeries,targetSeries,periods){
       <td class="${spGoalRateClass(totalSeries.cumul/(targetSeries.cumul||0)*100)}" style="padding:5px 4px;text-align:right;">${fmtSPGoalRate(targetSeries.cumul>0?totalSeries.cumul/targetSeries.cumul*100:null)}</td>
     </tr>`;
 }
+function spWapeRowHtml(periods){
+  const sourceYear=Number(String(UPLOADED?.base_yearmonth||'').slice(0,4));
+  if(sourceYear!==spYear) return '';
+  // 이 표는 매출금액 기준이다. 오차분석 탭의 수량 토글과 별개로 같은 WAPE 집계를 쓴다.
+  const data=buildChannelWape(getHitData());
+  if(!data) return '';
+  const byMonth=new Map(data.months.map(({no,key})=>[no,data.totalCells[key]]));
+  let totalError=0,totalPlan=0;
+  const fmt=(value,missing='—')=>`<td class="r">${value==null?missing:fmtSPGoalRate(value)}</td>`;
+  const cells=periods.displayMonths.map(month=>{
+    const t=byMonth.get(month);
+    if(!periods.actualMonths.includes(month)||!(t?.plan>0)) return fmt(null);
+    totalError+=t.abs;
+    totalPlan+=t.plan;
+    return fmt(t.abs/t.plan*100);
+  }).join('');
+  return `<tr class="sp-summary-row sp-wape-row" title="오차율 분석 시트의 매출금액 기준 · 품목별 절대오차 합계 ÷ 당초 판매계획 합계 · 누계는 계산 가능한 월만 합산">
+    <td>오차율 (WAPE)</td>${cells}${fmt(totalPlan>0?totalError/totalPlan*100:null)}
+  </tr>`;
+}
 function fmtSPMetric(v){
   if(v==null||!Number.isFinite(v)) return '-';
   return (spMetric==='amount'||spMetric==='net')?v.toFixed(1):`${v>=0?'+':''}${v.toFixed(1)}%`;
@@ -10720,6 +10740,7 @@ function renderSP(){
         <td class="${spMetricClass(totalSeries.cumul)}" style="text-align:right;">${fmtSPMetric(totalSeries.cumul)}</td>
       </tr>
       ${spGoalRowsHtml(totalSeries,targetSeries,periods)}
+      ${spWapeRowHtml(periods)}
     </thead>`;
   const cellsFor=row=>{
     const series=spPointSeries(row,periods);
