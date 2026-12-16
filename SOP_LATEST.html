@@ -480,6 +480,12 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .psi-tbl.monthly th.psi-sub.r{text-align:right;}
 .psi-tbl.monthly th.psi-sub.c{text-align:center;}
 .psi-tbl.monthly th.psi-sub.muted{color:#8189b8;font-weight:700;}
+.sp-overview-grid{display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr);gap:14px;align-items:start;}
+.sp-overview-grid.sp-year-26{grid-template-columns:minmax(0,36fr) minmax(0,64fr);}
+.sp-table-pane{overflow-x:auto;min-width:0;}
+@media (max-width:1280px){
+  .sp-overview-grid.sp-year-26{grid-template-columns:minmax(0,1fr);}
+}
 .sp-table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;min-width:0;}
 .sp-table th{font-size:13px;font-weight:900;}
 .sp-table td{font-size:12.5px;font-weight:700;}
@@ -487,6 +493,11 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .sp-table .sp-name-col{width:9%;}
 .sp-table .sp-month-col{width:7%;}
 .sp-table .sp-cum-col{width:7%;}
+.sp-year-26 .sp-table{min-width:855px;}
+.sp-year-26 .sp-table .sp-name-col{width:125px;}
+.sp-year-26 .sp-table .sp-month-col{width:55px;}
+.sp-year-26 .sp-table .sp-cum-col{width:70px;}
+.sp-year-26 .sp-table tbody td:first-child{white-space:normal;overflow-wrap:anywhere;}
 .sp-table .sp-hierarchy-toggle{display:flex;align-items:center;gap:4px;width:100%;padding:0;border:0;background:none;color:var(--navy);font:inherit;text-align:left;cursor:pointer;}
 .sp-hierarchy-toggle::before{content:"▸";flex:none;}
 .sp-hierarchy-toggle[aria-expanded="true"]::before{content:"▾";}
@@ -1073,9 +1084,9 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
       </div>
     </div>
     <div class="sec-body">
-      <div style="display:grid;grid-template-columns:48fr 52fr;gap:14px;align-items:start;">
+      <div class="sp-overview-grid sp-year-26" id="spOverviewGrid">
         <div><div class="cw" style="height:300px;"><canvas id="spChart"></canvas></div></div>
-        <div style="overflow-x:auto;"><div id="spTableWrap"></div></div>
+        <div class="sp-table-pane"><div id="spTableWrap"></div></div>
       </div>
       <div class="sp-sim">
         <div class="sp-sim-title">판매 시뮬레이션</div>
@@ -3658,14 +3669,17 @@ function rebuildSalesPlanChannelSummary(summary,detailByChannel,actMonthMeta,pla
       return (ai<0?preferred.length:ai)-(bi<0?preferred.length:bi)||a.row.name.localeCompare(b.row.name,'ko');
     }).map(x=>x.row);
 }
+function isSalesPlanDetailCode(value){
+  return /^(?:\d+|생성중\s*\d+)$/.test(String(value??'').trim());
+}
 function parseSalesPlanSheet(ws,pkgMap){
   const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
   // 34행=판매계획 헤더, 35행=년월(I~AF 실적 컬럼의 실제 년월은 이 헤더에서 직접 읽음, 고정 배치 가정 안 함)
   // I(8)~AF(31): 실적금액  AG(32)~AK(36): 계획금액(월 롤링, 매달 컬럼이 밀림)
   // AL(37)~AP(41): 판매단가(월 롤링) — 단가 환산은 AL(=이번 달 기준) 고정 사용
   // AQ(42)~AU(46): 계획수량(월 롤링)
-  const summary=parseSalesPlanSummaryRows(rows);
   const skuHeader=findSalesPlanSkuHeader(rows);
+  const summary=parseSalesPlanSummaryRows(rows,skuHeader);
   summary.__skuHeader=skuHeader.source;
   const ymRow=rows[skuHeader.ymIdx]||[]; // I~AF 실적 컬럼의 실제 년월 헤더 (행 번호는 위에서 값으로 찾음)
   const actMonthMeta=[];
@@ -3679,12 +3693,13 @@ function parseSalesPlanSheet(ws,pkgMap){
   const brandNames=new Set((summary.brand||[]).map(row=>row.name));
   const productGroupCol=ymRow.findIndex(v=>['품목군','브랜드'].includes(String(v).trim()));
   const data=rows.slice(skuHeader.dataStart);
+  const reportYear=Number(summary.__layout?.baseYear)||new Date().getFullYear();
   // 동일 자재코드 여러 행을 누적 집계 (덮어쓰기 금지)
   const acc={};
   data.forEach(row=>{
     const mat=String(row[3]||'').trim();
     // 아직 자재코드가 발급되지 않은 신제품도 채널·브랜드 계획에 포함한다.
-    if(!/^(?:\d+|생성중\s*\d+)$/.test(mat)) return;
+    if(!isSalesPlanDetailCode(mat)) return;
     const ch=String(row[2]||row[1]||row[0]||'미분류').trim()||'미분류';
     const name=String(row[4]||'').trim();
     let unitPrice=Number(row[37])||0; // AL: 이번 달(현재월) 판매단가
@@ -3711,9 +3726,12 @@ function parseSalesPlanSheet(ws,pkgMap){
       const idx=col-8;
       const rawVal=row[col];
       const amt=(rawVal===''||rawVal==null)?null:(Number(rawVal)||0);
-      if(amt!=null&&amt>0){
+      if(amt>0){
         a.monthlyAmts[idx]+=amt;a.monthlyHas[idx]=true;
-        channel.monthlyAmts[idx]+=amt;channel.monthlyHas[idx]=true;
+      }
+      // 당해 채널·브랜드 실적에는 반품 등 음수 조정도 포함한다.
+      if(amt>0||(amt<0&&actMonthMeta[idx]?.year===reportYear)){
+        channel.monthlyAmts[idx]+=amt;
         group.monthlyAmts[idx]+=amt;
       }
     }
@@ -3827,7 +3845,7 @@ function parseSalesPlanSheet(ws,pkgMap){
   });
   return result;
 }
-function parseSalesPlanSummaryRows(rows){
+function parseSalesPlanSummaryRows(rows,skuHeader){
   const groups={brand:[],ch:[],target:null};
   const excludedNames=new Set(['순매출(신제품제외)','25년 매출','26년 사업계획','GAP']);
   // 요약표의 헤더는 브랜드/채널 섹션의 '구분' 행이다 — SKU 블록 헤더(예전 rows[34])가 아니라
@@ -3846,13 +3864,21 @@ function parseSalesPlanSummaryRows(rows){
   const prevCols =layoutOk?histBlock.filter(x=>x.year===baseYear-1).map(x=>x.col)
                           :[8,9,10,11,12,13,14,15,16,17,18,19];
   const planCols =layoutOk?planBlock.map(x=>x.col):[32,33,34,35,36];
-  // 실적 구간은 최소 5칸으로 두되, 총계 행에 실제 값이 채워진 칸까지 자동으로 넓힌다
-  // (예: 이번달 실적이 반영돼 한 칸 더 찬 경우). 총계 행도 행 번호가 아니라 값으로 찾는다.
-  const totalsRow=rows.find(row=>String(row?.[7]||'').trim()==='총계')||[];
+  // 필터가 걸린 채 저장된 엑셀에서는 SUBTOTAL의 저장값이 0이어도 SKU 상세에 실적이 남아 있다.
+  const totalsRows=rows.filter(row=>String(row?.[7]||'').trim()==='총계');
+  const detailRows=rows.slice(skuHeader.dataStart).filter(row=>isSalesPlanDetailCode(row[3]));
+  const detailHeader=rows[skuHeader.ymIdx]||[];
+  const monthKey=meta=>meta?`${meta.year}.${meta.month}`:'';
+  const detailActualKeys=new Set();
+  for(let col=8;col<=31;col++){
+    const key=monthKey(parseYearMonthCell(detailHeader[col]));
+    if(key&&detailRows.some(row=>Number.isFinite(Number(row[col]))&&Number(row[col])!==0)) detailActualKeys.add(key);
+  }
   let lastFilled=Math.min(4,actualAll.length-1);
-  actualAll.forEach((c,i)=>{
-    const v=Number(totalsRow[c]);
-    if(Number.isFinite(v)&&Math.abs(v)>0.01) lastFilled=Math.max(lastFilled,i);
+  actualAll.forEach((col,i)=>{
+    const key=monthKey(parseYearMonthCell(ymRow[col]));
+    const hasSubtotal=totalsRows.some(row=>Math.abs(Number(row[col])||0)>0.01);
+    if(detailActualKeys.has(key)||hasSubtotal) lastFilled=Math.max(lastFilled,i);
   });
   const actualCols=actualAll.slice(0,lastFilled+1);
   groups.__layout={
@@ -10581,8 +10607,19 @@ function spMetricClass(v){
   return v>0?'sp-rate-pos':v<0?'sp-rate-neg':'sp-rate-zero';
 }
 
+function spTableMonthGroups(periods){
+  const groups=[];
+  periods.displayMonths.forEach(month=>{
+    const kind=periods.actualMonths.includes(month)?'실 적':periods.planMonths.includes(month)?'계 획':'참 고';
+    const last=groups.at(-1);
+    if(last?.kind===kind) last.span++;
+    else groups.push({kind,span:1});
+  });
+  return groups;
+}
 function renderSP(){
   safeDestroyChart('spChart'); spChart=null;
+  document.getElementById('spOverviewGrid')?.classList.toggle('sp-year-26',spYear===2026);
   const rows = getSPRows();
   const periods=getSPPeriods(rows);
   const labels = periods.displayMonths.map(m=>periods.planMonths.includes(m)?`${m}월(P)`:`${m}월`);
@@ -10644,7 +10681,7 @@ function renderSP(){
         datalabels:{display:false}
       },
       scales:{
-        x:{grid:{color:'#f0f1f5'}, ticks:{font:{size:12,weight:'bold'},padding:8}},
+        x:{grid:{color:'#f0f1f5'}, ticks:{autoSkip:spYear!==2026,font:{size:spYear===2026?10:12,weight:'bold'},padding:8}},
         y:{grid:{color:'#f0f1f5'}, ticks:{callback:v=>(spMetric==='amount'||spMetric==='net')?v+'억':v+'%',font:{size:12,weight:'bold'}}, border:{display:false}}
       }
     }
@@ -10664,9 +10701,10 @@ function renderSP(){
     <thead>
       <tr>
         <th rowspan="2" class="sp-name-col" style="background:var(--navy);color:#fff;padding:7px 8px;font-weight:700;text-align:center;">구분</th>
-        <th colspan="${periods.actualMonths.length}" style="background:var(--terra);color:#fff;padding:7px 8px;font-weight:700;text-align:center;">실 적</th>
-        ${periods.planMonths.length>0?`<th colspan="${periods.planMonths.length}" style="background:var(--navy);color:#fff;padding:7px 8px;font-weight:700;text-align:center;">계 획</th>`:''}
-        ${(()=>{const refCols=periods.displayMonths.length-periods.actualMonths.length-periods.planMonths.length;return refCols>0?`<th colspan="${refCols}" style="background:#1d3570;color:#fff;padding:7px 8px;font-weight:700;text-align:center;">참 고</th>`:'';})()}
+        ${spTableMonthGroups(periods).map(({kind,span})=>{
+          const bg=kind==='실 적'?'var(--terra)':kind==='계 획'?'var(--navy)':'#1d3570';
+          return `<th colspan="${span}" style="background:${bg};color:#fff;padding:7px 8px;font-weight:700;text-align:center;">${kind}</th>`;
+        }).join('')}
         <th rowspan="2" class="sp-cum-col" style="background:#24305f;color:#fff;padding:7px 8px;font-weight:700;text-align:center;">누계</th>
       </tr>
       <tr>
