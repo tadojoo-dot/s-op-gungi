@@ -2904,6 +2904,7 @@ function inventoryColMap(rows){
     AO:find('유효기간 유형',40), AP:find('자재유형',41),
     QTY:find('수량',44), AMT:find('재고금액',45),
     CHDL_MO:find('(채널)잔여개월',50),
+    INVENTORY_CHANNEL:find('유통채널',-1),
     CHANNEL:find('(채널)유통채널',47), AZ:find('(채널)유효기간 구분',51)
   };
 }
@@ -3007,6 +3008,7 @@ function parseInventory(ws,pkgMap,srcMap,hierarchyMap){
     const plant=String(row[C.PLANT]||'').trim();
     if(plant&&!plants[plant]) plants[plant]=String(row[C.PLANT_NAME]||'').trim()||plant;
     const sku={m:mat,n:name,pkg:ch,hierarchy:hierarchyMap?.[String(mat)]||'',q:qty,av,qc,hd,a:Math.round(amt*1e8/1e6*10)/10,t:matType,r:rem,chRemMo,p:plant,sp:src,
+      ...(C.INVENTORY_CHANNEL>=0?{inventoryChannel:String(row[C.INVENTORY_CHANNEL]||'').trim()||'채널 미분류',amountEok:amt}:{}),
       // lc는 드릴다운 수량 아래 저장위치 표시에 쓰고, b/lc는 소진계획 메모 키를 행 단위로 구분한다.
       b:String(row[C.BATCH]||'').trim(), lc:String(row[C.LOC]||'').trim()};
     // 유통기한 기준 (AO열)
@@ -5532,7 +5534,7 @@ function matrixSkuFilter(){
 function filterMatrixCell(raw,f){
   if(!f.on||!raw.s) return {...raw};
   const fs=raw.s.filter(f.pass);
-  return {a:fs.reduce((t,x)=>t+(x.a||0),0)/100,q:fs.reduce((t,x)=>t+(x.q||0),0),s:fs};
+  return {a:fs.reduce((t,x)=>t+(x.amountEok??((x.a||0)/100)),0),q:fs.reduce((t,x)=>t+(x.q||0),0),s:fs};
 }
 // 필터 드롭다운은 **업로드 데이터에서** 만든다.
 // ⚠ 목록을 HTML에 박아두면 안 된다 — 자재유형이 실제로 그렇게 깨져 있었다.
@@ -5583,6 +5585,20 @@ function matrixSourceRows(mxData,ch,cats,f){
   // 향남 등 명칭이 바뀌어도 횡성이 아닌 재고가 같은 줄에 남는다.
   const groups=new Set([...set].map(src=>src==='횡성'?'횡성':'횡성 외'));
   return ['횡성','횡성 외'].filter(group=>groups.has(group));
+}
+function matrixInventoryChannelRows(mxData,group,cats,f){
+  const totals=new Map();
+  for(const cat of cats){
+    for(const row of mxData[group]?.[cat]?.s||[]){
+      if(!row.inventoryChannel||!f.pass(row)) continue;
+      const channel=row.inventoryChannel;
+      totals.set(channel,(totals.get(channel)||0)+(row.amountEok??((row.a||0)/100)));
+    }
+  }
+  return [...totals].sort(([a,av],[b,bv])=>bv-av||a.localeCompare(b,'ko')).map(([channel])=>channel);
+}
+function matrixFilterForInventoryChannel(f,channel){
+  return {...f,on:true,pass:s=>f.pass(s)&&s.inventoryChannel===channel};
 }
 function matrixFilterForSource(f,src){
   const isOther=src==='횡성 외';
@@ -5672,6 +5688,14 @@ function renderMatrix(){
 
   const rowSpecs=[];
   chs.forEach(ch=>{
+    const inventoryChannels=matrixInventoryChannelRows(mxData,ch,cats,f);
+    if(inventoryChannels.length){
+      const groupKey=`inventory-channel:${mKey}:${ch}`;
+      const open=_agingGroupOpen.has(groupKey);
+      rowSpecs.push({ch,label:ch,parent:true,open,groupKey,detailLabel:'채널별',countTotals:true});
+      if(open) inventoryChannels.forEach(inventoryChannel=>rowSpecs.push({ch,inventoryChannel,label:inventoryChannel,child:true,countTotals:false}));
+      return;
+    }
     const split=isDaisoAgingChannel(ch)&&!f.srcF;
     const srcs=split?matrixSourceRows(mxData,ch,cats,f):[];
     if(srcs.length>=2){
@@ -5684,12 +5708,14 @@ function renderMatrix(){
 
   rowSpecs.forEach(spec=>{
     const ch=spec.ch;
-    const rowF=spec.src?matrixFilterForSource(f,spec.src):f;
+    const rowF=spec.inventoryChannel?matrixFilterForInventoryChannel(f,spec.inventoryChannel):spec.src?matrixFilterForSource(f,spec.src):f;
     const rowClass=spec.parent?'aging-parent-row':(spec.child?'aging-child-row':'');
-    const groupClick=spec.parent?` onclick="toggleAgingGroup('closed:${matrixDrillArg(ch)}')" onkeydown="if((event.key==='Enter'||event.key===' ')&&event.target===this){event.preventDefault();toggleAgingGroup('closed:${matrixDrillArg(ch)}')}" role="button" tabindex="0" aria-expanded="${spec.open?'true':'false'}" title="클릭하여 횡성·횡성 외 생산처별 재고 ${spec.open?'접기':'펼치기'}"`:'';
+    const groupKey=htmlSafe(matrixDrillArg(spec.groupKey||`closed:${ch}`));
+    const detailLabel=spec.detailLabel||'횡성 / 횡성 외';
+    const groupClick=spec.parent?` onclick="toggleAgingGroup('${groupKey}')" onkeydown="if((event.key==='Enter'||event.key===' ')&&event.target===this){event.preventDefault();toggleAgingGroup('${groupKey}')}" role="button" tabindex="0" aria-expanded="${spec.open?'true':'false'}" title="${detailLabel} 재고 ${spec.open?'접기':'펼치기'}"`:'';
     const rowLabel=spec.parent
-      ?`<span class="aging-tree-caret">${spec.open?'▼':'▶'}</span>${ch}<span class="aging-tree-hint">횡성 / 횡성 외 ${spec.open?'접기':'보기'}</span>`
-      :(spec.child?`<span class="aging-tree-caret">└</span>${spec.label}`:(spec.label||ch));
+      ?`<span class="aging-tree-caret">${spec.open?'▼':'▶'}</span>${htmlSafe(ch)}<span class="aging-tree-hint">${detailLabel} ${spec.open?'접기':'보기'}</span>`
+      :(spec.child?`<span class="aging-tree-caret">└</span>${htmlSafe(spec.label)}`:htmlSafe(spec.label||ch));
     html+=`<tr${rowClass?` class="${rowClass}"`:''}${groupClick}><td>${rowLabel}</td>`;
     let rowA=0,rowQ=0,rowRev=0;
     const rowRatioMatched=new Set(),rowRatioFallback=new Set();
@@ -5712,9 +5738,9 @@ function renderMatrix(){
       const isWarn=agingViewMode==='delivery'?(c==='납품일정 초과'||c==='환입'):c==='환입'||c==='유효기간 초과'||c==='6개월 미만'||c==='7개월 미만';
       const isDanger=agingViewMode==='delivery'?c==='납품일정 초과':c==='유효기간 초과'||c==='6개월 미만';
       const cellClass=isDanger?'danger':isWarn?'warn':'';
-      const key=`${ch}|${spec.src||''}|${c}`;
+      const key=`${ch}|${spec.src||''}|${c}${spec.inventoryChannel?`|채널:${spec.inventoryChannel}`:''}`;
       const activeClass=activeCell===key?' active':'';
-      const click=`${spec.parent?'event.stopPropagation();':''}drilldown('${matrixDrillArg(ch)}','${matrixDrillArg(c)}','${matrixDrillArg(spec.src||'')}')`;
+      const click=htmlSafe(`${spec.parent?'event.stopPropagation();':''}drilldown('${matrixDrillArg(ch)}','${matrixDrillArg(c)}','${matrixDrillArg(spec.src||'')}','${matrixDrillArg(spec.inventoryChannel||'')}')`);
       if(showUnit==='amt'){
         html+=`<td class="${cellClass}${activeClass}" onclick="${click}" title="${spec.label||ch} - ${c} 클릭하여 SKU 확인">
           <div class="cell-val">${fmtAmt(d.a)}</div>
@@ -5725,7 +5751,7 @@ function renderMatrix(){
           <div class="cell-qty">${fmtAmt(d.a)}</div></td>`;
       }
     });
-    const sfInfo=agingSfSummary(rowSkus,ch,mKey);
+    const sfInfo=agingSfSummary(rowSkus,spec.inventoryChannel||ch,mKey);
     const sfAmtEok=sfInfo.amt/1e8;
     const rowRevEok=rowRev/100;
     const rowMonths=rowRevEok>0&&sfAmtEok>0?rowRevEok/sfAmtEok:null;
@@ -5804,21 +5830,21 @@ function renderMatrix(){
   }
 }
 
-function drilldown(ch, cat, source=''){
-  const key=`${ch}|${source||''}|${cat}`;
+function drilldown(ch, cat, source='', inventoryChannel=''){
+  const key=`${ch}|${source||''}|${cat}${inventoryChannel?`|채널:${inventoryChannel}`:''}`;
   if(activeCell===key){closeDrill();return;}
   activeCell=key;
   renderMatrix();
   const mxData=agingViewMode==='delivery'?(getMxDelivery(agingMonthKeyNow())||{}):(getAgingReportBuckets(getMx(agingMonthKeyNow()),agingMonthKeyNow())||{});
   const baseF=matrixSkuFilter();
-  const f=source?matrixFilterForSource(baseF,source):baseF;
+  const f=inventoryChannel?matrixFilterForInventoryChannel(baseF,inventoryChannel):source?matrixFilterForSource(baseF,source):baseF;
   const d=filterMatrixCell((mxData[ch]||{})[cat]||{a:0,q:0,s:[]},f);
   const skus=d.s||[];
   const panel=document.getElementById('drilldown');
   const title=document.getElementById('ddTitle');
   const body=document.getElementById('ddBody');
   const fTag=f.on?` <span class="tag gray" style="font-size:11px;padding:3px 9px;">${[f.srcF?`생산처 ${f.srcF}`:'',f.typeF].filter(Boolean).join(' · ')}</span>`:'';
-  title.innerHTML=`📦 ${source?`${ch} · ${source}`:ch} — ${cat} 구간 SKU 상세 &nbsp;<span class="tag" style="background:${AGING_COL[cat]||'#888'};color:#fff;font-size:14px;padding:3px 12px;">${fmtAmt(d.a||0)} / ${formatQty(d.q||0)}</span>${fTag}`;
+  title.innerHTML=`📦 ${[ch,source,inventoryChannel].filter(Boolean).map(htmlSafe).join(' · ')} — ${cat} 구간 SKU 상세 &nbsp;<span class="tag" style="background:${AGING_COL[cat]||'#888'};color:#fff;font-size:14px;padding:3px 12px;">${fmtAmt(d.a||0)} / ${formatQty(d.q||0)}</span>${fTag}`;
   loadDrillMemo(`${ch}|${source||''}|${cat}`);
 
   if(!skus.length){body.innerHTML=`<div style="padding:12px;color:var(--muted);">해당 데이터 없음</div>`;panel.classList.add('show');return;}
@@ -5969,6 +5995,7 @@ function renderPkgDelta(){
   const sub=document.getElementById('pkgDeltaSub');
   if(sub){
     sub.textContent=`${prevWord}(${pLab}) → 당월(${cLab})${srcNote} · ${scoped?'해당 생산처':'전체'} ${_pkgFmt(tp)} → ${_pkgFmt(tc)} ${unitTxt} (${_pkgFmtDiff(td)}) · 증가 기여율은 전체 증감 기준 · 품목군 행을 클릭하면 SKU가 증감 큰 순으로 펼쳐집니다`;
+    if(prev.pkgFrom?.includes('당월 기준정보')) sub.textContent+=' · 두 달 모두 당월 품목군 기준';
     sub.title=`기준일 ${pDay} → ${cDay}`;
   }
   let h=`<colgroup><col style="width:200px"><col style="width:120px"><col style="width:120px"><col style="width:120px"><col style="width:90px"><col style="width:110px"></colgroup>
