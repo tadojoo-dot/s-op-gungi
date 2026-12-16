@@ -402,6 +402,11 @@ export function parseExcel(xlsxPath, base = LIVE_BASE, stdCostPath = null, overr
     sandbox.__prevSalesTarget = prevSalesTarget;
     run('PREV_SALES_PLAN_TARGET_INPUT=__prevSalesTarget;');
   }
+  if (opts.itemStatusPath) {
+    sandbox.__itemStatusBin = fs.readFileSync(opts.itemStatusPath).toString('binary');
+    const count = run('PSI_ITEM_STATUS_INPUT=parsePsiItemStatusWorkbook(XLSX.read(__itemStatusBin,{type:"binary",cellDates:true})); Object.keys(PSI_ITEM_STATUS_INPUT||{}).length;');
+    if (!count) throw new Error('품목단순화 파일의 RAW에서 품목코드와 구분을 읽지 못했습니다.');
+  }
   // 단가 소스를 먼저 실어야 한다 — parseInventory가 재고금액을 계산할 때 이미 있어야 하기 때문.
   // 우선순위: 정정표(이관점검) > 결산 표준원가 > 현재고 시트 금액.
   let stdCost = null, priceOverride = null;

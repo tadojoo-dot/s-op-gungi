@@ -259,7 +259,7 @@ if (!dryRun && !dataOnly) {
 // ── 1. 데이터 반영 ─────────────────────────────────────────────────────────
 if (!codeOnly) {
   step(++n, total, '엑셀 찾기');
-  const explicit = args.find(a => /\.(?:xlsx?|xlsm)$/i.test(a));
+  const explicit = args.find(a => !a.startsWith('--') && /\.(?:xlsx?|xlsm)$/i.test(a));
   const found = explicit
     ? { path: path.resolve(ROOT, explicit), mtime: fs.existsSync(path.resolve(ROOT, explicit)) ? fs.statSync(path.resolve(ROOT, explicit)).mtimeMs : 0 }
     : findLatestExcel();
@@ -286,6 +286,13 @@ if (!codeOnly) {
   const prevPaths = prevFile
     ? [path.resolve(ROOT, prevFile)]
     : findPrevAgingExcels(found.path).map(f => f.path);
+  const itemStatusFile = args.find(a => a.startsWith('--item-status='))?.slice('--item-status='.length);
+  const itemStatusPath = itemStatusFile ? path.resolve(ROOT, itemStatusFile) : null;
+  if (has('--item-status=') || (itemStatusPath && !fs.existsSync(itemStatusPath))) {
+    console.error('      품목단순화 파일을 찾을 수 없습니다. --item-status=파일경로를 확인하세요.');
+    process.exit(1);
+  }
+  if (itemStatusPath) say(`품목단순화: ${path.relative(ROOT, itemStatusPath)}`);
   const currentYearMonth = agingYearMonth(path.basename(found.path));
   let livePkgSnapshot = null;
   // 다음 달부터는 직전 발행 때 얼려 둔 스냅샷을 그대로 이어받는다. 명시적 --prev는 사용자의 선택을 우선한다.
@@ -394,10 +401,11 @@ if (!codeOnly) {
     stdFound && fs.existsSync(stdFound.path) ? stdFound.path : null,
     ovFound && fs.existsSync(ovFound.path) ? ovFound.path : null,
     prevPkg,
-    { riskHistory, rebuildRisk },
+    { riskHistory, rebuildRisk, itemStatusPath },
     prevSalesTarget
   );
   const s = summarize(browser.uploaded);
+  if (itemStatusPath) say(`품목구분 원본 ${Object.keys(browser.uploaded.psi_item_status_by_mat || {}).length}개 자재`);
   if (browser.stdCost) say(`표준원가 ${browser.stdCost.mats.toLocaleString('ko-KR')}개 자재 적용 (${browser.stdCost.sheet})`);
   if (browser.priceOverride) say(`단가 정정표 ${browser.priceOverride.mats.toLocaleString('ko-KR')}개 품목 우선 적용 (${browser.priceOverride.sheet})`);
   say(`기준일 ${s.baseLabel} · PSI ${s.psiRows.toLocaleString('ko-KR')}행 · 판매계획 ${s.salesPlanSkus.toLocaleString('ko-KR')}품목`);

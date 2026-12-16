@@ -487,6 +487,14 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .sp-table .sp-name-col{width:9%;}
 .sp-table .sp-month-col{width:7%;}
 .sp-table .sp-cum-col{width:7%;}
+.sp-table .sp-hierarchy-toggle{display:flex;align-items:center;gap:4px;width:100%;padding:0;border:0;background:none;color:var(--navy);font:inherit;text-align:left;cursor:pointer;}
+.sp-hierarchy-toggle::before{content:"▸";flex:none;}
+.sp-hierarchy-toggle[aria-expanded="true"]::before{content:"▾";}
+.sp-hierarchy-toggle:focus-visible{outline:2px solid var(--navy);outline-offset:2px;}
+.sp-hierarchy-toggle span,.sp-table .sp-child-name{white-space:normal;overflow-wrap:anywhere;}
+.sp-table .sp-child-row td{background:#f7f8fc;}
+.sp-table .sp-child-row .sp-child-name{padding-left:16px!important;color:var(--navy);font-weight:600;}
+.sp-table .sp-summary-difference td{color:var(--muted);}
 .sp-table thead .sp-summary-row td{font-size:13.5px;line-height:1.35;padding:8px 4px!important;border-top:1px solid #cbd2df;}
 .sp-table thead .sp-summary-row td:first-child{padding-left:8px!important;text-align:left;}
 .sp-table thead .sp-total-row td{background:#dfe5f2;font-weight:900;border-top:2px solid #717b96;border-bottom:2px solid #717b96;}
@@ -2520,6 +2528,7 @@ function handleUpload(file){
       const pkgMap=pkgRefSheet?parsePkgGroupMap(wb.Sheets[pkgRefSheet]):null;
       const hierarchyMap=pkgRefSheet?parseHierarchyMap(wb.Sheets[pkgRefSheet]):null;
       result.hierarchy_by_mat=hierarchyMap||null;
+      result.psi_item_status_by_mat=parsePsiItemStatusWorkbook(wb)||PSI_ITEM_STATUS_INPUT||UPLOADED?.psi_item_status_by_mat||null;
       // ── 재고 Aging의 원장 시트 ─────────────────────────────────────────────
       // 2026-08-18부터 Aging 기준이 '기초재고'(월초 스냅샷)로 바뀌었다. 같은 파일의 '현황' 시트도
       // 8월 블록 SUMIFS를 현재고! → 기초재고! 로 옮겼으므로, 여기서 현재고를 계속 읽으면
@@ -3571,39 +3580,56 @@ function splitSalesPlanHeaderBlocks(headerRow){
   return blocks;
 }
 
-function salesPlanBrandFromDetail(mat,a,pkgMap){
-  const mapped=String(pkgMap?.[String(mat)]||'').trim();
+function salesPlanBrandFromDetail(mat,a,pkgMap,brandNames){
+  const mapped=String(a?.group||pkgMap?.[String(mat)]||'').trim();
   if(mapped) return mapped;
   const name=String(a?.name||'').trim();
   // 판매계획(SF) 상세 C열 채널이 다이소이고 품명이 닥터베어면 신규 자재가 기준정보에
   // 아직 등록되지 않았더라도 닥터베어(다이소)로 분류한다.
   const channels=Object.keys(a?.byChannel||{}).map(v=>String(v).trim());
-  if(channels.includes('다이소')&&name.includes('닥터베어')) return '닥터베어(다이소)';
-  if(name.includes('흑곰샷')) return '흑곰샷';
+  if(channels.includes('다이소')&&name.includes('닥터베어')) return brandNames.has('다이소 닥터베어')?'다이소 닥터베어':'닥터베어(다이소)';
+  if(name.includes('흑곰샷')) return brandNames.has('에너씨슬 흑곰샷')?'에너씨슬 흑곰샷':'흑곰샷';
   return '기타';
 }
-function rebuildSalesPlanBrandSummary(summary,acc,actMonthMeta,planMonthMeta,pkgMap){
+function buildSalesPlanGroupRows(groups,summary,actMonthMeta,planMonthMeta){
   const baseYear=Number(summary?.__layout?.baseYear)||new Date().getFullYear();
   const actualMonths=(summary?.actualMonths||[]).map(Number);
-  const groups={};
-  Object.entries(acc||{}).forEach(([mat,a])=>{
-    const name=salesPlanBrandFromDetail(mat,a,pkgMap);
-    const g=groups[name]||(groups[name]={name,prevActual:Array(12).fill(0),actual:Array(actualMonths.length).fill(0),plan:Array(planMonthMeta.length).fill(0),__detailGrouped:true});
+  return Array.from(groups,([name,a])=>{
+    const row={name,prevActual:Array(12).fill(0),actual:Array(actualMonths.length).fill(0),plan:[],__detailGrouped:true};
     (a.monthlyAmts||[]).forEach((amt,i)=>{
       const meta=actMonthMeta[i],value=(Number(amt)||0)/1e8;
       if(!meta||!value) return;
-      if(meta.year===baseYear-1) g.prevActual[meta.month-1]+=value;
-      if(meta.year===baseYear){const ai=actualMonths.indexOf(meta.month);if(ai>=0) g.actual[ai]+=value;}
+      if(meta.year===baseYear-1) row.prevActual[meta.month-1]+=value;
+      if(meta.year===baseYear){const ai=actualMonths.indexOf(meta.month);if(ai>=0) row.actual[ai]+=value;}
     });
-    (a.planAmts||[]).forEach((amt,i)=>{g.plan[i]+=(Number(amt)||0)/1e8;});
+    row.plan=planMonthMeta.map((_,i)=>(Number(a.planAmts?.[i])||0)/1e8);
+    return row;
+  }).filter(r=>[...r.prevActual,...r.actual,...r.plan].some(v=>Math.abs(v)>1e-10));
+}
+function addSalesPlanDetail(groups,name,detail){
+  if(!groups.has(name)) groups.set(name,{monthlyAmts:Array(24).fill(0),planAmts:Array(5).fill(0)});
+  const group=groups.get(name);
+  detail.monthlyAmts.forEach((v,i)=>{group.monthlyAmts[i]+=Number(v)||0;});
+  detail.planAmts.forEach((v,i)=>{group.planAmts[i]+=Number(v)||0;});
+}
+function salesPlanGroupOrder(names){
+  const order=new Map(names.map((name,i)=>[name,i]));
+  return (a,b)=>(order.get(a.name)??order.size)-(order.get(b.name)??order.size)||a.name.localeCompare(b.name,'ko');
+}
+function addChannelProductGroups(summary,detailByChannel,actMonthMeta,planMonthMeta,groupOrder){
+  summary.ch.forEach(channel=>{
+    const detail=detailByChannel[String(channel.name||'').replace(/\s/g,'')];
+    if(!detail?.productGroups.size) return;
+    const children=buildSalesPlanGroupRows(detail.productGroups,summary,actMonthMeta,planMonthMeta).sort(groupOrder);
+    if(!children.length) return;
+    // 채널 요약과 품목군 상세의 차이는 별도 행으로 표시해 원래 수치와 대사할 수 있게 한다.
+    const difference={name:'채널 요약 차이',isSummaryDifference:true};
+    for(const key of ['prevActual','actual','plan']){
+      difference[key]=(channel[key]||[]).map((v,i)=>v-children.reduce((sum,child)=>sum+(child[key][i]||0),0));
+    }
+    if(['prevActual','actual','plan'].some(key=>difference[key].some(v=>Math.abs(v)>0.000001))) children.push(difference);
+    channel.productGroups=children;
   });
-  const preferred=['닥터베어','닥터베어(다이소)','플래티넘','집중샷','흑곰샷','퍼펙트샷','에너씨슬','합쎈','덴티가드','투윅스','기타'];
-  return Object.values(groups)
-    .filter(r=>[...r.prevActual,...r.actual,...r.plan].some(v=>Math.abs(Number(v)||0)>1e-10))
-    .sort((a,b)=>{
-      const ai=preferred.indexOf(a.name),bi=preferred.indexOf(b.name);
-      return (ai<0?preferred.length:ai)-(bi<0?preferred.length:bi)||a.name.localeCompare(b.name,'ko');
-    });
 }
 function rebuildSalesPlanChannelSummary(summary,detailByChannel,actMonthMeta,planMonthMeta){
   const baseYear=Number(summary?.__layout?.baseYear)||new Date().getFullYear();
@@ -3650,6 +3676,8 @@ function parseSalesPlanSheet(ws,pkgMap){
   //   헤더를 못 읽으면 옛 방식으로 폴백한다(무회귀).
   const planMonthMeta=[];
   for(let col=32;col<=36;col++){ planMonthMeta[col-32]=parseYearMonthCell(ymRow[col]); }
+  const brandNames=new Set((summary.brand||[]).map(row=>row.name));
+  const productGroupCol=ymRow.findIndex(v=>['품목군','브랜드'].includes(String(v).trim()));
   const data=rows.slice(skuHeader.dataStart);
   // 동일 자재코드 여러 행을 누적 집계 (덮어쓰기 금지)
   const acc={};
@@ -3671,8 +3699,12 @@ function parseSalesPlanSheet(ws,pkgMap){
     const a=acc[mat];
     if(!a.name&&name) a.name=name;
     if(unitPrice>0&&a.unitPrice===0) a.unitPrice=unitPrice;
-    if(!a.byChannel[ch]) a.byChannel[ch]={ch,unitPrice:0,monthlyAmts:new Array(24).fill(0),monthlyHas:new Array(24).fill(false),planAmts:new Array(5).fill(0),planQtys:new Array(5).fill(0)};
-    if(unitPrice>0&&a.byChannel[ch].unitPrice===0) a.byChannel[ch].unitPrice=unitPrice;
+    if(!a.byChannel[ch]) a.byChannel[ch]={ch,unitPrice:0,monthlyAmts:new Array(24).fill(0),monthlyHas:new Array(24).fill(false),planAmts:new Array(5).fill(0),planQtys:new Array(5).fill(0),groups:new Map()};
+    const channel=a.byChannel[ch];
+    if(unitPrice>0&&channel.unitPrice===0) channel.unitPrice=unitPrice;
+    const groupName=salesPlanBrandFromDetail(mat,{name,group:row[productGroupCol],byChannel:{[ch]:true}},pkgMap,brandNames);
+    if(!channel.groups.has(groupName)) channel.groups.set(groupName,{monthlyAmts:Array(24).fill(0),planAmts:Array(5).fill(0)});
+    const group=channel.groups.get(groupName);
     // 실적금액 월별 합산 (I=col8 ~ AF=col31)
     for(let col=8;col<=31;col++){
       const idx=col-8;
@@ -3680,20 +3712,22 @@ function parseSalesPlanSheet(ws,pkgMap){
       const amt=(rawVal===''||rawVal==null)?null:(Number(rawVal)||0);
       if(amt!=null&&amt>0){
         a.monthlyAmts[idx]+=amt;a.monthlyHas[idx]=true;
-        a.byChannel[ch].monthlyAmts[idx]+=amt;a.byChannel[ch].monthlyHas[idx]=true;
+        channel.monthlyAmts[idx]+=amt;channel.monthlyHas[idx]=true;
+        group.monthlyAmts[idx]+=amt;
       }
     }
     // 계획금액 월별 합산 (AG=col32 ~ AK=col36)
     for(let c=32;c<=36;c++){
       const amt=Number(row[c])||0;
       a.planAmts[c-32]+=amt;
-      a.byChannel[ch].planAmts[c-32]+=amt;
+      channel.planAmts[c-32]+=amt;
+      group.planAmts[c-32]+=amt;
     }
     // 계획수량 월별 합산 (AQ=col42 ~ AU=col46)
     for(let c=42;c<=46;c++){
       const q=Math.round(Number(row[c])||0);
       a.planQtys[c-42]+=q;
-      a.byChannel[ch].planQtys[c-42]+=q;
+      channel.planQtys[c-42]+=q;
     }
   });
   // 채널 요약행 수식이 전부 0이어도 SKU 상세에는 과거 실적이 남아 있는 파일이 있다.
@@ -3701,14 +3735,19 @@ function parseSalesPlanSheet(ws,pkgMap){
   // 25년 합계와 26년 전년비 분모가 동시에 작아진다. 정상 요약행은 그대로 두고,
   // **요약이 전 구간 0인 채널만** 상세 금액으로 복원한다.
   const detailByChannel={};
+  const detailByBrand=new Map();
   const channelKey=v=>String(v||'').replace(/\s/g,'');
   Object.values(acc).forEach(a=>{
     Object.values(a.byChannel||{}).forEach(c=>{
       const key=channelKey(c.ch);
       if(!key) return;
-      const d=detailByChannel[key]||(detailByChannel[key]={name:c.ch,monthlyAmts:new Array(24).fill(0),planAmts:new Array(5).fill(0)});
+      const d=detailByChannel[key]||(detailByChannel[key]={name:c.ch,monthlyAmts:new Array(24).fill(0),planAmts:new Array(5).fill(0),productGroups:new Map()});
       c.monthlyAmts.forEach((v,i)=>{d.monthlyAmts[i]+=Number(v)||0;});
       c.planAmts.forEach((v,i)=>{d.planAmts[i]+=Number(v)||0;});
+      c.groups.forEach((detail,name)=>{
+        addSalesPlanDetail(d.productGroups,name,detail);
+        addSalesPlanDetail(detailByBrand,name,detail);
+      });
     });
   });
   const restoredChannels=[];
@@ -3738,9 +3777,10 @@ function parseSalesPlanSheet(ws,pkgMap){
   },[]);
   summary.ch=rebuildSalesPlanChannelSummary(summary,detailByChannel,actMonthMeta,planMonthMeta);
   summary.__restoredChannels=[];
-  // 브랜드 요약은 H열 합계 차액으로 임의 보정하지 않는다. SKU 상세의 C열 채널과 D열 자재코드를
-  // 기준정보 품목군에 매칭해 다시 묶는다. 이 경로가 닥터베어(다이소)와 신규 흑곰샷을 구분한다.
-  summary.brand=rebuildSalesPlanBrandSummary(summary,acc,actMonthMeta,planMonthMeta,pkgMap);
+  // SF 상세의 품목군을 우선 쓰고, 비어 있으면 기준정보의 자재코드 분류를 사용한다.
+  const groupOrder=salesPlanGroupOrder((summary.brand||[]).map(row=>row.name));
+  summary.brand=buildSalesPlanGroupRows(detailByBrand,summary,actMonthMeta,planMonthMeta).sort(groupOrder);
+  addChannelProductGroups(summary,detailByChannel,actMonthMeta,planMonthMeta,groupOrder);
   // 12월 총계는 영업 판매계획의 AH 채널 합계가 기준이다. 브랜드 상세 합계가 누락 SKU로
   // 작아도 브랜드별 구성비를 보존해 총계만 AH 값으로 맞춘다.
   const decemberIndex=(summary.planMonths||[]).findIndex(m=>Number(m)===12);
@@ -3904,6 +3944,70 @@ function parseSalesPlanSummaryRows(rows){
 // → 표준원가가 있으면 재고금액 = 수량 × 표준원가로 계산한다. 26/8 검증: 향남 8건이 이관점검 파일과 전건 일치.
 // ⚠ 결산 파일은 월간 Aging 리포트와 별개 파일이다. 배포(tools/deploy.mjs)가 두 파일을 각각 찾아
 //    STD_COST_INPUT에 실어 주고, 없으면 기존 금액 열로 폴백한다(무회귀).
+const PSI_ITEM_STATUS_LABELS={R:'운영',N:'신제품',ED:'재고소진 후 단종',D:'단종'};
+let PSI_ITEM_STATUS_INPUT=null;
+
+function psiItemStatusMonth(value,date1904=false){
+  if(value instanceof Date&&Number.isFinite(value.getTime())) return value.getUTCFullYear()*12+value.getUTCMonth();
+  if(typeof value==='number'){
+    const parsed=XLSX.SSF.parse_date_code(value,{date1904});
+    return parsed?.y>=1900?parsed.y*12+parsed.m-1:null;
+  }
+  const parts=String(value||'').trim().match(/^(\d{2}|\d{4})\s*[.\/-]\s*(\d{1,2})(?:월|[.\/-]\d{1,2})?$/);
+  if(!parts||Number(parts[2])<1||Number(parts[2])>12) return null;
+  const year=Number(parts[1])+(parts[1].length===2?2000:0);
+  return year*12+Number(parts[2])-1;
+}
+function parsePsiItemStatusWorkbook(wb){
+  const rawName=wb.SheetNames.find(name=>name.trim().toLowerCase()==='raw');
+  if(!rawName) return null;
+  const rows=name=>XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:''});
+  const columns=(source,names)=>{
+    const header=source.findIndex(row=>names.every(name=>row.some(v=>String(v).trim()===name)));
+    if(header<0) return null;
+    return {data:source.slice(header+1),indices:names.map(name=>source[header].findIndex(v=>String(v).trim()===name))};
+  };
+  const raw=columns(rows(rawName),['품목코드','구분']);
+  if(!raw) return null;
+  const masterName=wb.SheetNames.find(name=>name.replace(/\s/g,'').endsWith('품목마스터'));
+  const master=masterName?columns(rows(masterName),['품목코드','발매일']):null;
+  const launchMonths=new Map();
+  if(master){
+    const [codeCol,launchCol]=master.indices;
+    master.data.forEach(row=>{
+      const month=psiItemStatusMonth(row[launchCol],wb.Workbook?.WBProps?.date1904);
+      if(month!=null) launchMonths.set(String(row[codeCol]).trim(),month);
+    });
+  }
+  const [codeCol,statusCol]=raw.indices;
+  const byMat=Object.create(null);
+  raw.data.forEach(row=>{
+    const code=String(row[codeCol]).trim(), status=String(row[statusCol]).trim().toUpperCase();
+    if(!/^\d+$/.test(code)||!Object.hasOwn(PSI_ITEM_STATUS_LABELS,status)) return;
+    if(byMat[code]&&byMat[code].status!==status) throw new Error(`품목단순화 RAW 구분 중복: ${code}`);
+    byMat[code]={status,launchMonth:launchMonths.get(code)??null};
+  });
+  return Object.keys(byMat).length?byMat:null;
+}
+function psiItemStatusForRow(row,data=psiActiveData()){
+  const map=data?.psi_item_status_by_mat;
+  const base=psiItemStatusMonth(data?.base_yearmonth);
+  const codes=row._plantCodes||row.componentCodes||[row.mat];
+  const entries=codes.map(code=>({code,entry:map?.[code]}));
+  const values=entries.flatMap(({code,entry})=>{
+    if(!entry) return [];
+    const months=base!=null&&entry.launchMonth!=null?base-entry.launchMonth:null;
+    const status=entry.status==='N'&&months!=null&&months>=6?'R':entry.status;
+    const note=entry.status==='N'?(months==null?' · 발매월 미등록':months>=6?' · 발매 후 6개월 경과':''):'';
+    return [{status,label:`${code} ${status} · ${PSI_ITEM_STATUS_LABELS[status]}${note}`}];
+  });
+  const statuses=[...new Set(values.map(v=>v.status))].sort();
+  const title=values.map(v=>v.label);
+  const missing=entries.filter(({entry})=>!entry).map(({code})=>code);
+  if(missing.length) title.push(`RAW 미등록: ${missing.join(', ')}`);
+  return {statuses,title:title.join(' / ')};
+}
+
 let STD_COST_INPUT=null;
 // 전월 품목군 스냅샷. 대시보드는 엑셀 한 개만 파싱하므로 전월 숫자를 만들 수 없다 —
 // 배포 도구(tools/lib/publish.mjs)가 전월 Aging 파일을 한 번 더 파싱해서 여기에 실어준다.
@@ -7072,6 +7176,7 @@ function _psiSortKey(item,col){
   if(col==='mat') return String(d.mat||'');
   if(col==='name') return String(d.name||'');
   if(col==='hierarchy') return String(d.hierarchy||'');
+  if(col==='itemStatus') return psiItemStatusForRow(d).statuses.join(' / ');
   if(col==='pkg') return d.pkg==='구강'?'구강':'건기식';
   if(col==='type') return item.isIntegrated?'다이소 통합':item.isDaisoComponent?'다이소 원본':'일반';
   if(col==='plant') return String(d.plant||'');
@@ -7157,7 +7262,7 @@ function renderPsiSubtotal(){
   };
   const label=`소계 · 표시 ${rows.length.toLocaleString('ko-KR')}건`
     +(amtMode&&noPrice?` <span style="font-weight:700;color:#8a5c00;">· 단가없음 ${noPrice}건 제외</span>`:'');
-  let h=`<th colspan="6" class="psi-sub l">${label}</th>`;
+  let h=`<th colspan="${PSI_FIXED_COLS-1}" class="psi-sub l">${label}</th>`;
   h+=sharedAvg3
     ?`<th class="psi-sub r muted" title="3평판은 통합코드 단위라 플랜트·하위코드가 나눠 쓰는 값입니다 — 더하면 중복 계상됩니다">—</th>`
     :`<th class="psi-sub r">${fmtPsiInt(avg3Sum)}</th>`;
@@ -7185,6 +7290,10 @@ function _renderPsiTbody(){
   let h='';
   sorted.forEach(item=>{
     const{d,isIntegrated,isDaisoComponent}=item;
+    const itemStatus=psiItemStatusForRow(d);
+    const statusText=itemStatus.statuses.length===1
+      ?`${itemStatus.statuses[0]} · ${PSI_ITEM_STATUS_LABELS[itemStatus.statuses[0]]}`
+      :itemStatus.statuses.join(' / ')||'—';
     const rowOv=overrides[d.mat]||{};
     let prev=null;
     const cells=PSI_MONTHS.map(m=>{
@@ -7218,6 +7327,7 @@ function _renderPsiTbody(){
       <td class="l" style="font-size:11px;color:var(--muted);font-weight:800;cursor:text;user-select:all;-webkit-user-select:all;" onclick="event.stopPropagation()" title="클릭하면 자재코드 전체 선택 → Ctrl+C로 복사">${d.mat||'—'}</td>
       <td class="l"><strong>${d.name}</strong></td>
       <td class="c" style="font-size:11px;font-weight:800;color:var(--navy);">${d.hierarchy||'—'}</td>
+      <td class="c psi-item-status" style="font-size:11px;font-weight:700;" title="${htmlSafe(itemStatus.title)}">${statusText}</td>
       <td class="l" style="font-size:11px;color:var(--muted);">${d.pkg==='구강'?'구강':'건기식'}</td>
       <td class="l" style="font-size:11px;font-weight:800;color:${isIntegrated?'#0f766e':isDaisoComponent?'#b45309':'var(--muted)'};">${d._plantScoped?`다이소 통합 <span style="color:#b45309;">· ${d._plantOf} 몫</span>`:isIntegrated?'다이소 통합':isDaisoComponent?'다이소 원본':'일반'}</td>
       <td class="l" style="font-size:11px;color:var(--muted);font-weight:700;">${d.plant||''}</td>
@@ -7252,7 +7362,7 @@ const PSI_MONTHS=[
 //   `7+mi*7`이나 `bi+3` 같은 고정식은 두 번째 달부터 어긋난다.
 const psiHasBeginCol=m=>!!m.progress;
 const psiMonthSpan=m=>m.progress?5:4;
-const PSI_FIXED_COLS=7;                                   // 자재코드~3평판 (계층 포함)
+const PSI_FIXED_COLS=8;                                   // 자재코드~3평판 (계층·품목구분 포함)
 const psiMonthCellOffset=mi=>PSI_MONTHS.slice(0,mi).reduce((s,m)=>s+psiMonthSpan(m),PSI_FIXED_COLS);
 const psiTotalCols=()=>PSI_FIXED_COLS+PSI_MONTHS.reduce((s,m)=>s+psiMonthSpan(m),0)+1; // +1 = 소진계획
 const fmtPsiInt=v=>Math.round(Number(v)||0).toLocaleString('ko-KR');
@@ -8413,6 +8523,7 @@ function renderPSI(){
         <th rowspan="3" class="l" style="min-width:72px;cursor:pointer;" onclick="sortPsiCol('mat')" data-scol="mat">자재코드 ${si('mat')}</th>
         <th rowspan="3" class="l" style="min-width:178px;cursor:pointer;" onclick="sortPsiCol('name')" data-scol="name">품목명 ${si('name')}</th>
         <th rowspan="3" class="c" style="min-width:52px;cursor:pointer;" onclick="sortPsiCol('hierarchy')" data-scol="hierarchy">계층 ${si('hierarchy')}</th>
+        <th rowspan="3" class="c" style="min-width:96px;cursor:pointer;" onclick="sortPsiCol('itemStatus')" data-scol="itemStatus" title="R 운영 · N 신제품(발매월부터 6개월) · ED 재고소진 후 단종 · D 단종">품목구분 ${si('itemStatus')}</th>
         <th rowspan="3" class="l" style="min-width:54px;cursor:pointer;" onclick="sortPsiCol('pkg')" data-scol="pkg">품목군 ${si('pkg')}</th>
         <th rowspan="3" class="l" style="min-width:76px;cursor:pointer;" onclick="sortPsiCol('type')" data-scol="type">구분 ${si('type')}</th>
         <th rowspan="3" class="l" style="min-width:74px;cursor:pointer;" onclick="sortPsiCol('plant')" data-scol="plant">플랜트 ${si('plant')}</th>
@@ -10165,6 +10276,17 @@ let spMode = 'brand';
 let spMetric = 'amount';
 let spYear = 2026;
 let spChart = null;
+const spExpandedChannels=new Set();
+
+function toggleSPChannelGroups(button){
+  const channel=button.dataset.channel;
+  const expanded=button.getAttribute('aria-expanded')!=='true';
+  if(expanded) spExpandedChannels.add(channel);
+  else spExpandedChannels.delete(channel);
+  button.setAttribute('aria-expanded',String(expanded));
+  const body=document.getElementById(button.getAttribute('aria-controls'));
+  if(body) body.hidden=!expanded;
+}
 
 function toggleSP(mode, btn){
   spMode = mode;
@@ -10283,7 +10405,7 @@ function spNetFactor(row,monthIdx,periods){
     const factor=getSPBrandNetFactors(periods)[monthIdx];
     return factor==null?SP_NET_FALLBACK:factor;
   }
-  const name=String(row.name||'').trim();
+  const name=String(row.channelName||row.name||'').trim();
   if(name==='다이소') return 1;
   const factor=getSPChannelNetFactors(periods)[monthIdx];
   return factor==null?SP_NET_FALLBACK:factor;
@@ -10557,17 +10679,31 @@ function renderSP(){
         <td class="${spMetricClass(totalSeries.cumul)}" style="text-align:right;">${fmtSPMetric(totalSeries.cumul)}</td>
       </tr>
       ${spGoalRowsHtml(totalSeries,targetSeries,periods)}
-    </thead><tbody>`;
-  rows.forEach(r=>{
-    const series=spPointSeries(r,periods);
-    const values=series.values;
-    h+=`<tr style="border-bottom:1px solid var(--border);">
-      <td style="padding:5px 8px;font-weight:700;color:var(--text);">${r.name}</td>
-      ${values.map((v,i)=>`<td class="${spMetricClass(v)}" style="padding:5px 4px;text-align:right;${periods.planMonths.includes(periods.displayMonths[i])?'color:var(--muted);':''}">${fmtSPMetric(v)}</td>`).join('')}
-      <td class="${spMetricClass(series.cumul)}" style="padding:5px 4px;text-align:right;font-weight:900;background:#f5f7ff;">${fmtSPMetric(series.cumul)}</td>
-    </tr>`;
+    </thead>`;
+  const cellsFor=row=>{
+    const series=spPointSeries(row,periods);
+    return series.values.map((v,i)=>`<td class="${spMetricClass(v)}" style="padding:5px 4px;text-align:right;${periods.planMonths.includes(periods.displayMonths[i])?'color:var(--muted);':''}">${fmtSPMetric(v)}</td>`).join('')
+      +`<td class="${spMetricClass(series.cumul)}" style="padding:5px 4px;text-align:right;font-weight:900;background:#f5f7ff;">${fmtSPMetric(series.cumul)}</td>`;
+  };
+  rows.forEach((row,index)=>{
+    const label=htmlSafe(row.name);
+    const children=spMode==='ch'?row.productGroups:null;
+    const hasChildren=Boolean(children?.length);
+    const expanded=hasChildren&&spExpandedChannels.has(row.name);
+    const groupId=`spChannelGroups${index}`;
+    const heading=hasChildren?`<button type="button" class="sp-hierarchy-toggle" data-channel="${label}" aria-expanded="${expanded}" aria-controls="${groupId}" onclick="toggleSPChannelGroups(this)" aria-label="${label} 품목군" title="${label} 품목군"><span>${label}</span></button>`:label;
+    h+=`<tbody><tr style="border-bottom:1px solid var(--border);"><td style="padding:5px 8px;font-weight:700;color:var(--text);">${heading}</td>${cellsFor(row)}</tr></tbody>`;
+    if(hasChildren){
+      h+=`<tbody id="${groupId}"${expanded?'':' hidden'}>`;
+      children.forEach(child=>{
+        const name=htmlSafe(child.name);
+        const difference=child.isSummaryDifference?' sp-summary-difference':'';
+        h+=`<tr class="sp-child-row${difference}"><td class="sp-child-name" style="padding:5px 8px;" title="${name}">${name}</td>${cellsFor({...child,channelName:row.name})}</tr>`;
+      });
+      h+='</tbody>';
+    }
   });
-  h+='</tbody></table>';
+  h+='</table>';
   tbl.innerHTML = h;
 }
 
