@@ -2338,6 +2338,29 @@ function getChAmtDelivery(month){return UPLOADED?.monthly_ch_delivery?.[month]??
 function getMx(month){return UPLOADED?.monthly_mx?.[month]??MONTHLY_MATRIX[month];}
 function getMxDelivery(month){return UPLOADED?.monthly_mx_delivery?.[month]??null;}
 function getTrendData(){return UPLOADED?.trend_data??TREND_DATA;}
+// 2026년 12월 임시 표시 조정. 다음 기준월의 원장과 PSI/Risk 계산에는 적용하지 않는다.
+const AGING_ZERO_SIX_MONTH='2026.12';
+const AGING_ZERO_SIX_BUCKET='6개월 미만';
+function agingZeroSixApplies(month=CURRENT_DETAIL_MONTH){
+  return UPLOADED?.base_yearmonth===AGING_ZERO_SIX_MONTH&&agingYearMonthForKey(month)===AGING_ZERO_SIX_MONTH;
+}
+function agingZeroSixTotals(row){
+  if(!row) return row;
+  return {...row,'계':Math.max(0,(Number(row['계'])||0)-(Number(row[AGING_ZERO_SIX_BUCKET])||0)),[AGING_ZERO_SIX_BUCKET]:0};
+}
+function getAgingReportTrend(){
+  const trend=getTrendData();
+  if(!agingZeroSixApplies()) return trend;
+  const label=`${Number(AGING_ZERO_SIX_MONTH.slice(-2))}월`;
+  const key=Object.hasOwn(trend,label)?label:CURRENT_DETAIL_MONTH;
+  return trend[key]?{...trend,[key]:agingZeroSixTotals(trend[key])}:trend;
+}
+function getAgingReportBuckets(data,month){
+  if(!data||!agingZeroSixApplies(month)) return data;
+  return Object.fromEntries(Object.entries(data).map(([group,buckets])=>[
+    group,{...buckets,[AGING_ZERO_SIX_BUCKET]:{a:0,q:0,s:[]}}
+  ]));
+}
 function psiActiveData(){return PSI_SNAPSHOT||UPLOADED;}
 function getPSIData(){const src=psiActiveData();return src?.psi?.length?src.psi:PSI;}
 function getSalesPlanData(){return UPLOADED?.sales_plan??null;}
@@ -5143,14 +5166,14 @@ const HIT_TREND_DEFAULT=[
 
 // ═══════════ KPI 카드 동적 렌더 ════════════════════════════
 function renderKPICards(){
-  const td=getTrendData();
+  const td=getAgingReportTrend();
   const curr=td[CURRENT_DETAIL_MONTH]||{};
   // 직전 스냅샷 찾기 (날짜 정렬 기준)
   const ORDER=['3/31','4/30','5/18','6/1'];
   const idx=ORDER.indexOf(CURRENT_DETAIL_MONTH);
   const prevKey=idx>0?ORDER[idx-1]:null;
   const prev=prevKey?td[prevKey]:null;
-  const kpiCurr=getKpiCurr(); // 업로드 시 세부 kpi
+  const kpiCurr=agingZeroSixApplies()?agingZeroSixTotals(getKpiCurr()):getKpiCurr(); // 업로드 시 세부 kpi
 
   function kpiVal(key){return kpiCurr?.[key]??curr[key]??0;}
   function prevVal(key){return prev?.[key]??null;}
@@ -5268,7 +5291,7 @@ function renderChAgingFallback(chData, cats, colors, snap){
 }
 function renderChAgingChart(){
   safeDestroyChart('chAgingChart'); chChart=null;
-  var chData=agingViewMode==='delivery'?getChAmtDelivery(CURRENT_DETAIL_MONTH):getChAmt(CURRENT_DETAIL_MONTH);
+  var chData=agingViewMode==='delivery'?getChAmtDelivery(CURRENT_DETAIL_MONTH):getAgingReportBuckets(getChAmt(CURRENT_DETAIL_MONTH),CURRENT_DETAIL_MONTH);
   var ACT_CATS=agingViewMode==='delivery'?DELIVERY_CATS:CATS;
   var ACT_COL=agingViewMode==='delivery'?DELIVERY_COL:AGING_COL;
   var canvas=document.getElementById('chAgingChart');
@@ -5284,9 +5307,10 @@ function renderChAgingChart(){
   });
   var chartWrap=document.getElementById('chAgingChartWrap');
   if(chartWrap) chartWrap.style.height=(chData?Math.min(620,Math.max(400,allChs.length*38+90)):300)+'px';
-  renderChSmallLabels(chData,ACT_CATS,ACT_COL,getTrendData()[CURRENT_DETAIL_MONTH]||{});
+  const trendSnap=getAgingReportTrend()[CURRENT_DETAIL_MONTH]||{};
+  renderChSmallLabels(chData,ACT_CATS,ACT_COL,trendSnap);
   if(typeof Chart==='undefined'){
-    renderChAgingFallback(chData,ACT_CATS,ACT_COL,getTrendData()[CURRENT_DETAIL_MONTH]||{});
+    renderChAgingFallback(chData,ACT_CATS,ACT_COL,trendSnap);
     return;
   }
   canvas.style.display='block';
@@ -5294,7 +5318,7 @@ function renderChAgingChart(){
 
   /* 월 데이터 없을 때 → 집계만 표시 */
   if(!chData){
-    var snap=getTrendData()[CURRENT_DETAIL_MONTH]||{};
+    var snap=trendSnap;
     var aCats=ACT_CATS.filter(function(c){return snap[c]>0;});
     if(!aCats.length) return;
     chChart=new Chart(canvas,{type:'bar',plugins:[ChartDataLabels,stackedTotalLabelPlugin('chTotalSnap','x')],data:{labels:['전체합계'],
@@ -5378,7 +5402,7 @@ function trendLabels(src){
 function renderTrendChart(){
   safeDestroyChart('trendChart'); trendChart=null;
   if(!hasChart()){ markChartOffline('trendChart','Chart.js가 차단되어 Aging 트렌드 차트는 숨기고 아래 표/매트릭스를 표시합니다.'); renderTrendRiskChart(); return; }
-  const trendSrc=getTrendData();
+  const trendSrc=getAgingReportTrend();
   const labels=trendLabels(trendSrc);
   const cats=['18개월 이상','18개월 미만','15개월 미만','12개월 미만','9개월 미만','7개월 미만','6개월 미만','유효기간 초과','환입'];
   const datasets=cats.map(cat=>({
@@ -5428,7 +5452,7 @@ function renderTrendRiskChart(labels, trendSrc){
   safeDestroyChart('trendRiskChart'); trendRiskChart=null;
   if(!hasChart()){ markChartOffline('trendRiskChart','Chart.js가 차단되어 위험재고 목표 차트는 숨깁니다.'); return; }
   if(!labels||!trendSrc) {
-    const td=getTrendData();
+    const td=getAgingReportTrend();
     labels=trendLabels(td);
     trendSrc=td;
   }
@@ -5589,7 +5613,9 @@ function renderMatrix(){
   const mKey=agingMonthKeyNow();
   const cats=agingViewMode==='delivery'?DELIVERY_CATS:CATS;
   const catCol=agingViewMode==='delivery'?DELIVERY_COL:AGING_COL;
-  const mxData=agingViewMode==='delivery'?getMxDelivery(mKey):getMx(mKey);
+  const zeroSix=agingViewMode!=='delivery'&&agingZeroSixApplies(mKey);
+  const mxData=agingViewMode==='delivery'?getMxDelivery(mKey):getAgingReportBuckets(getMx(mKey),mKey);
+  const zeroSixCell='<td class="zero" title="2026년 12월 임시 표시"><div class="cell-val">0.0억</div><div class="cell-qty">0개</div></td>';
   syncMatrixFilterOptions(mxData||{});
   const f=matrixSkuFilter();
   const chF=document.getElementById('chFilter')?.value||'';
@@ -5610,7 +5636,8 @@ function renderMatrix(){
 
   /* 선택 월 데이터 없을 때 → 집계 표시 */
   if(!mxData){
-    const snap=getTrendData()[mKey]||getTrendData()[CURRENT_DETAIL_MONTH]||{};
+    const trend=agingViewMode==='delivery'?getTrendData():getAgingReportTrend();
+    const snap=trend[mKey]||trend[CURRENT_DETAIL_MONTH]||{};
     let html=`<thead><tr><th class="ch-head">기준</th>`;
     cats.forEach(c=>html+=`<th style="color:#fff;background:${AGING_COL[c]||'#888'}">${c}</th>`);
     html+=`<th>합계</th></tr></thead><tbody>`;
@@ -5618,7 +5645,7 @@ function renderMatrix(){
     let total=0;
     cats.forEach(c=>{
       const v=snap[c]||0;total+=v;
-      if(!v){html+=`<td class="zero">—</td>`;return;}
+      if(!v){html+=zeroSix&&c===AGING_ZERO_SIX_BUCKET?zeroSixCell:`<td class="zero">—</td>`;return;}
       html+=`<td><div class="cell-val">${v.toFixed(1)}억</div></td>`;
     });
     html+=`<td class="total-col"><div class="cell-val" style="font-size:14px;">${(snap['계']||total).toFixed(1)}억</div></td></tr>`;
@@ -5681,7 +5708,7 @@ function renderMatrix(){
         if(rt.ratio>0) rowRev+=amtMil*rt.ratio;
         (rt.matched?rowRatioMatched:rowRatioFallback).add(mat||'(품목코드 없음)');
       });
-      if(!d.a&&!(d.q||0)&&(!d.s||!d.s.length)){html+=`<td class="zero">—</td>`;return;}
+      if(!d.a&&!(d.q||0)&&(!d.s||!d.s.length)){html+=zeroSix&&c===AGING_ZERO_SIX_BUCKET?zeroSixCell:`<td class="zero">—</td>`;return;}
       const isWarn=agingViewMode==='delivery'?(c==='납품일정 초과'||c==='환입'):c==='환입'||c==='유효기간 초과'||c==='6개월 미만'||c==='7개월 미만';
       const isDanger=agingViewMode==='delivery'?c==='납품일정 초과':c==='유효기간 초과'||c==='6개월 미만';
       const cellClass=isDanger?'danger':isWarn?'warn':'';
@@ -5731,7 +5758,7 @@ function renderMatrix(){
   html+=`<tr class="total-row"><td>합계</td>`;
   cats.forEach(c=>{
     const d=totals[c];
-    if(!d.a&&!d.q){html+=`<td class="zero">—</td>`;return;}
+    if(!d.a&&!d.q){html+=zeroSix&&c===AGING_ZERO_SIX_BUCKET?zeroSixCell:`<td class="zero">—</td>`;return;}
     html+=`<td><div class="cell-val">${d.a.toFixed(1)}억</div><div class="cell-qty">${formatQty(d.q)}</div></td>`;
   });
   html+=`<td class="total-col"><div class="cell-val" style="font-size:14px;">${grandA.toFixed(1)}억</div><div class="cell-qty">${formatQty(grandQ)}</div></td>`;
@@ -5768,8 +5795,12 @@ function renderMatrix(){
     if(chF) parts.push(`품목군 ${chF}`);
     if(parts.length){
       fNote.style.display='block';
-      fNote.textContent=`※ 이 표에만 적용 중 (${parts.join(' · ')}) — 걸러진 건 이 표·SKU 드릴다운과 아래 품목군 전월대비(생산처만)입니다. 상단 KPI 카드와 재고 추이 차트는 현황 시트 기준 당월(${(getKpiCurr()?.['계']??0).toFixed(2)}억) 그대로입니다.`;
+      fNote.textContent=`※ 이 표에만 적용 중 (${parts.join(' · ')}) — 걸러진 건 이 표·SKU 드릴다운과 아래 품목군 전월대비(생산처만)입니다. 상단 KPI 카드와 재고 추이 차트는 현황 시트 기준 당월(${((agingZeroSixApplies()?agingZeroSixTotals(getKpiCurr()):getKpiCurr())?.['계']??0).toFixed(2)}억) 그대로입니다.`;
     }else fNote.style.display='none';
+    if(zeroSix){
+      fNote.style.display='block';
+      fNote.textContent=(parts.length?fNote.textContent+' ':'')+'※ 2026년 12월은 6개월 미만 재고를 임시로 0으로 표시합니다.';
+    }
   }
 }
 
@@ -5778,7 +5809,7 @@ function drilldown(ch, cat, source=''){
   if(activeCell===key){closeDrill();return;}
   activeCell=key;
   renderMatrix();
-  const mxData=agingViewMode==='delivery'?(getMxDelivery(agingMonthKeyNow())||{}):(getMx(agingMonthKeyNow())||{});
+  const mxData=agingViewMode==='delivery'?(getMxDelivery(agingMonthKeyNow())||{}):(getAgingReportBuckets(getMx(agingMonthKeyNow()),agingMonthKeyNow())||{});
   const baseF=matrixSkuFilter();
   const f=source?matrixFilterForSource(baseF,source):baseF;
   const d=filterMatrixCell((mxData[ch]||{})[cat]||{a:0,q:0,s:[]},f);
