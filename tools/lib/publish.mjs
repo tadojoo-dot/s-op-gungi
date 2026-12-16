@@ -144,7 +144,7 @@ export function findStdCostExcel(dir = ROOT) {
 
 // 품목별 단가 정정표(횡성공장 이관 점검 파일). 없으면 null → 표준원가만 쓴다.
 export function findPriceOverrideExcel(dir = ROOT) {
-  return listExcels(dir).find(f => OVERRIDE_RE.test(f.name)) || null;
+  return listExcels(dir).find(f => OVERRIDE_RE.test(f.name) && !/생산\s*완료\s*계획/.test(f.name)) || null;
 }
 
 // 파일명에서 기준월을 뽑는다: "26년 8월 건기식 Aging 리포트 260813 v1.4.xlsx" → 2608

@@ -103,7 +103,9 @@ try{
   const quantities=[120321,165432,134567,45678,56789];
   let end=Number(rowData.monthlyPsi['6월'].begin);
   const expected=positions.map((mo,i)=>end+=quantities[i]-Number(rowData.monthlyPsi[mo].plan));
-  const ends=await page.evaluate(()=>[11,15,19,23,27].map(i=>Number(document.querySelector('#psiWrap tr[data-mat="DAI-5"]').cells[i].textContent.replace(/,/g,''))));
+  const closingCell=mo=>trigger('DAI-5',mo).locator('xpath=../following-sibling::td[2]');
+  const closingQty=async mo=>Number((await closingCell(mo).textContent()).replace(/,/g,''));
+  const ends=await Promise.all(positions.map(closingQty));
   assert.deepEqual(ends,expected);
   console.log('PASS all five months, future stock chain, Enter and Save button');
 
@@ -136,8 +138,7 @@ try{
   });
   await page.waitForTimeout(350);
   assert.equal(await page.evaluate(()=>psiPendingRefreshMats.size),0);
-  const currentEnd=await page.locator('#psiWrap tr[data-mat="DAI-5"] td').nth(19).textContent();
-  assert.equal(Number(currentEnd.replace(/,/g,'')),expected[2]+140000-134567);
+  assert.equal(await closingQty('8월'),expected[2]+140000-134567);
   await edit('DAI-5','8월',134567);
   console.log('PASS rapid repeated refresh during summary timer');
 
