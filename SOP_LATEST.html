@@ -497,9 +497,9 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .sp-hierarchy-toggle::before{content:"▸";flex:none;}
 .sp-hierarchy-toggle[aria-expanded="true"]::before{content:"▾";}
 .sp-hierarchy-toggle:focus-visible{outline:2px solid var(--navy);outline-offset:2px;}
-.sp-hierarchy-toggle span,.sp-table .sp-child-name{white-space:normal;overflow-wrap:anywhere;}
+.sp-table tbody td:first-child,.sp-table thead .sp-summary-row td:first-child{font-size:11px;line-height:1.3;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;}
 .sp-table .sp-child-row td{background:#f7f8fc;}
-.sp-table .sp-child-row .sp-child-name{padding-left:16px!important;color:var(--navy);font-weight:600;}
+.sp-table .sp-child-row .sp-child-name{padding-left:12px!important;color:var(--navy);font-weight:600;}
 .sp-table .sp-summary-difference td{color:var(--muted);}
 .sp-table thead .sp-summary-row td{font-size:13.5px;line-height:1.35;padding:8px 4px!important;border-top:1px solid #cbd2df;}
 .sp-table thead .sp-summary-row td:first-child{padding-left:8px!important;text-align:left;}
@@ -5663,9 +5663,9 @@ function renderMatrix(){
   const mKey=agingMonthKeyNow();
   const cats=agingViewMode==='delivery'?DELIVERY_CATS:CATS;
   const catCol=agingViewMode==='delivery'?DELIVERY_COL:AGING_COL;
-  const zeroSix=agingViewMode!=='delivery'&&agingZeroSixApplies(mKey);
   const mxData=agingViewMode==='delivery'?getMxDelivery(mKey):getAgingReportBuckets(getMx(mKey),mKey);
-  const zeroSixCell='<td class="zero" title="2026년 12월 임시 표시"><div class="cell-val">0.0억</div><div class="cell-qty">0개</div></td>';
+  const emptyCell='<td class="zero">—</td>';
+  const bucketQtyText=(cat,qty)=>qty===0&&(cat==='유효기간 초과'||cat===AGING_ZERO_SIX_BUCKET)?'—':formatQty(qty);
   syncMatrixFilterOptions(mxData||{});
   const f=matrixSkuFilter();
   const chF=document.getElementById('chFilter')?.value||'';
@@ -5695,7 +5695,7 @@ function renderMatrix(){
     let total=0;
     cats.forEach(c=>{
       const v=snap[c]||0;total+=v;
-      if(!v){html+=zeroSix&&c===AGING_ZERO_SIX_BUCKET?zeroSixCell:`<td class="zero">—</td>`;return;}
+      if(!v){html+=emptyCell;return;}
       html+=`<td><div class="cell-val">${v.toFixed(1)}억</div></td>`;
     });
     html+=`<td class="total-col"><div class="cell-val" style="font-size:14px;">${(snap['계']||total).toFixed(1)}억</div></td></tr>`;
@@ -5728,7 +5728,7 @@ function renderMatrix(){
       const open=_agingGroupOpen.has(groupKey);
       rowSpecs.push({ch,label:ch,parent:true,open,groupKey,detailLabel:'하위 품목군',countTotals:true});
       if(open) subgroups.forEach(subgroup=>{
-        const channels=matrixBreakdownRows(mxData,ch,cats,matrixFilterForBreakdown(f,subgroup,''),'inventoryChannel');
+        const channels=subgroup==='플래티넘군'?[]:matrixBreakdownRows(mxData,ch,cats,matrixFilterForBreakdown(f,subgroup,''),'inventoryChannel');
         const key=JSON.stringify(['aging-child',mKey,ch,subgroup]);
         const channelOpen=_agingGroupOpen.has(key);
         rowSpecs.push({ch,subgroup,label:subgroup,child:true,parent:channels.length>0,open:channelOpen,groupKey:key,detailLabel:'채널별',countTotals:false});
@@ -5782,7 +5782,7 @@ function renderMatrix(){
         if(rt.ratio>0) rowRev+=amtMil*rt.ratio;
         (rt.matched?rowRatioMatched:rowRatioFallback).add(mat||'(품목코드 없음)');
       });
-      if(!d.a&&!(d.q||0)&&(!d.s||!d.s.length)){html+=zeroSix&&c===AGING_ZERO_SIX_BUCKET?zeroSixCell:`<td class="zero">—</td>`;return;}
+      if(!d.a&&!(d.q||0)&&(!d.s||!d.s.length)){html+=emptyCell;return;}
       const isWarn=agingViewMode==='delivery'?(c==='납품일정 초과'||c==='환입'):c==='환입'||c==='유효기간 초과'||c==='6개월 미만'||c==='7개월 미만';
       const isDanger=agingViewMode==='delivery'?c==='납품일정 초과':c==='유효기간 초과'||c==='6개월 미만';
       const cellClass=isDanger?'danger':isWarn?'warn':'';
@@ -5792,10 +5792,10 @@ function renderMatrix(){
       if(showUnit==='amt'){
         html+=`<td class="${cellClass}${activeClass}" onclick="${click}" title="${spec.label||ch} - ${c} 클릭하여 SKU 확인">
           <div class="cell-val">${fmtAmt(d.a)}</div>
-          <div class="cell-qty">${formatQty(d.q||0)}</div></td>`;
+          <div class="cell-qty">${bucketQtyText(c,d.q||0)}</div></td>`;
       } else {
         html+=`<td class="${cellClass}${activeClass}" onclick="${click}" title="${spec.label||ch} - ${c} 클릭하여 SKU 확인">
-          <div class="cell-val">${formatQty(d.q||0)}</div>
+          <div class="cell-val">${bucketQtyText(c,d.q||0)}</div>
           <div class="cell-qty">${fmtAmt(d.a)}</div></td>`;
       }
     });
@@ -5832,8 +5832,8 @@ function renderMatrix(){
   html+=`<tr class="total-row"><td>합계</td>`;
   cats.forEach(c=>{
     const d=totals[c];
-    if(!d.a&&!d.q){html+=zeroSix&&c===AGING_ZERO_SIX_BUCKET?zeroSixCell:`<td class="zero">—</td>`;return;}
-    html+=`<td><div class="cell-val">${d.a.toFixed(1)}억</div><div class="cell-qty">${formatQty(d.q)}</div></td>`;
+    if(!d.a&&!d.q){html+=emptyCell;return;}
+    html+=`<td><div class="cell-val">${d.a.toFixed(1)}억</div><div class="cell-qty">${bucketQtyText(c,d.q)}</div></td>`;
   });
   html+=`<td class="total-col"><div class="cell-val" style="font-size:14px;">${grandA.toFixed(1)}억</div><div class="cell-qty">${formatQty(grandQ)}</div></td>`;
   if(costData){
