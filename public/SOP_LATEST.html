@@ -2556,7 +2556,7 @@ function handleUpload(file){
       const pkgRefSheet=findSheetName(wb,'기준정보');
       const pkgMap=pkgRefSheet?parsePkgGroupMap(wb.Sheets[pkgRefSheet]):null;
       const agingPkg=readAgingPkgConfig(pkgRefSheet?wb.Sheets[pkgRefSheet]:null,pkgMap);
-      result.aging_pkg_source=agingPkg.managed?'기준정보 J열':'기준정보 품목군';
+      result.aging_pkg_source=agingPkg.source;
       const hierarchyMap=pkgRefSheet?parseHierarchyMap(wb.Sheets[pkgRefSheet]):null;
       result.hierarchy_by_mat=hierarchyMap||null;
       result.psi_item_status_by_mat=parsePsiItemStatusWorkbook(wb)||PSI_ITEM_STATUS_INPUT||UPLOADED?.psi_item_status_by_mat||null;
@@ -2577,7 +2577,7 @@ function handleUpload(file){
         // 여기서 순서를 바꾸면(마스터 파싱을 통째로 위로 올리면) 다른 경로에 영향이 간다.
         const dmSheet=wb.SheetNames.find(n=>String(n).replace(/\s/g,'')==='다이소마스터');
         const srcMap=dmSheet?parseDaisoMasterSheet(wb.Sheets[dmSheet]).plantByMaterial:null;
-        const p=parseInventory(wb.Sheets[invSheet],agingPkg.map,srcMap,hierarchyMap);
+        const p=parseInventory(wb.Sheets[invSheet],agingPkg.map,srcMap,hierarchyMap,agingPkg.subgroups);
         const totalAmt=sumNestedAging(p.ch_amt);
         if(totalAmt<=0){
           warnings.push(`${invSheet}: 원장 기준 SKU 드릴다운 금액 0원 (${inventoryStatsText(p.stats)}) · 당월 AGING 차트는 현황 시트 기준으로 반영`);
@@ -2921,7 +2921,7 @@ function normalizeSourcePlant(v){
 }
 // ⚠ 3번째 인자 srcMap(자재코드→생산처)은 ①탭 '생산처' 필터 전용이다.
 //   안 넘겨도 동작한다 — 그 경우 원장 플랜트명(=창고)으로 폴백한다(배포 도구의 전월 스냅샷 경로가 그렇다).
-function parseInventory(ws,pkgMap,srcMap,hierarchyMap){
+function parseInventory(ws,pkgMap,srcMap,hierarchyMap,subgroups){
   const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
   const data=rows.slice(2); // 3행부터 (2행=헤더)
   // 수량 = 가용(I)+품질검사(K)+보류(N), 금액 = 가용금액(J)+검사금액(L)+보류금액(O)
@@ -2961,6 +2961,7 @@ function parseInventory(ws,pkgMap,srcMap,hierarchyMap){
     // 서로 다른 그룹으로 보이므로, 기준정보 시트 자체가 없는 옛 파일에서만 원장 채널로 폴백한다.
     // 기준정보는 있지만 개별 자재 매핑만 빠졌다면 아래 표와 똑같이 `미분류`로 묶는다.
     const pkg=String(pkgMap?.[String(mat)]||'').trim();
+    const agingSubgroup=subgroups?(subgroups[String(mat)]||'하위 미분류'):'';
     const ch=pkg||(!pkgMap?rawCh:(rawCh?'미분류':''));
     const rem=parseNum(row[C.REM]);
     const azType=normalizeDeliveryBucket(row[C.AZ]);
@@ -2992,7 +2993,7 @@ function parseInventory(ws,pkgMap,srcMap,hierarchyMap){
       const bump=agg=>{
         const g=agg[pkgGroup]||(agg[pkgGroup]={a:0,q:0,skus:{}});
         g.a+=amt; g.q+=qty;
-        const sk=g.skus[mat]||(g.skus[mat]={n:name,a:0,q:0});
+        const sk=g.skus[mat]||(g.skus[mat]={n:name,a:0,q:0,...(agingSubgroup?{agingSubgroup}:{})});
         if(!sk.n&&name) sk.n=name;
         sk.a+=amt; sk.q+=qty;
       };
@@ -3010,6 +3011,7 @@ function parseInventory(ws,pkgMap,srcMap,hierarchyMap){
     const plant=String(row[C.PLANT]||'').trim();
     if(plant&&!plants[plant]) plants[plant]=String(row[C.PLANT_NAME]||'').trim()||plant;
     const sku={m:mat,n:name,pkg:ch,hierarchy:hierarchyMap?.[String(mat)]||'',q:qty,av,qc,hd,a:Math.round(amt*1e8/1e6*10)/10,t:matType,r:rem,chRemMo,p:plant,sp:src,
+      ...(agingSubgroup?{agingSubgroup}:{}),
       ...(C.INVENTORY_CHANNEL>=0?{inventoryChannel:String(row[C.INVENTORY_CHANNEL]||'').trim()||'채널 미분류',amountEok:amt}:{}),
       // lc는 드릴다운 수량 아래 저장위치 표시에 쓰고, b/lc는 소진계획 메모 키를 행 단위로 구분한다.
       b:String(row[C.BATCH]||'').trim(), lc:String(row[C.LOC]||'').trim()};
@@ -3088,25 +3090,30 @@ function parsePkgGroupMap(ws){
   return Object.keys(map).length?map:null;
 }
 
-const AGING_MANAGED_GROUP_HEADER='Aging 품목군';
+const AGING_AE_AF_SOURCE='기준정보 AE·AF열';
 function readAgingPkgConfig(ws,fallback=null){
-  if(!ws) return {managed:false,map:fallback};
-  let header=0;
+  const legacy={managed:false,map:fallback,source:'기준정보 품목군'};
+  if(!ws) return legacy;
+  const cell=(col,row)=>String(ws[col+row]?.v||'').trim();
+  let header=0, parentCol='';
   for(let i=1;i<=10;i++){
-    if(String(ws['G'+i]?.v||'').trim()==='자재코드'&&String(ws['J'+i]?.v||'').trim()===AGING_MANAGED_GROUP_HEADER){
-      header=i;
-      break;
+    if(cell('G',i)!=='자재코드') continue;
+    if(/^품목군(?:\s*\(|$)/.test(cell('AE',i))&&/^품목군\s*2(?:\s*\(|$)/.test(cell('AF',i))){
+      header=i; parentCol='AE'; break;
     }
+    if(cell('J',i)==='Aging 품목군'){header=i; parentCol='J';}
   }
-  if(!header) return {managed:false,map:fallback};
+  if(!header) return legacy;
   const map=Object.create(null);
+  const subgroups=parentCol==='AE'?Object.create(null):null;
   const end=XLSX.utils.decode_range(ws['!ref']).e.r+1;
   for(let i=header+1;i<=end;i++){
-    const code=String(ws['G'+i]?.v||'').trim();
+    const code=cell('G',i);
     if(!/^\d+$/.test(code)||Object.hasOwn(map,code)) continue;
-    map[code]=String(ws['J'+i]?.v||'').trim()||'미분류';
+    map[code]=cell(parentCol,i)||'미분류';
+    if(subgroups) subgroups[code]=cell('AF',i)||'하위 미분류';
   }
-  return {managed:true,map};
+  return {managed:true,map,subgroups,source:subgroups?AGING_AE_AF_SOURCE:'기준정보 J열'};
 }
 
 // 기준정보의 품목 계층(S/A/B/C/N). 열 위치가 월별로 밀려도 헤더 이름으로 찾는다.
@@ -3374,7 +3381,7 @@ function buildPkgSnapshot(pkgAgg,label,yearmonth,pkgAggBySrc){
   const fold=agg=>{
     const byPkg={}; let ta=0,tq=0;
     Object.entries(agg).forEach(([pkg,g])=>{
-      const skus=Object.entries(g.skus).map(([m,s])=>({m,n:s.n,a:s.a,q:s.q}))
+      const skus=Object.entries(g.skus).map(([m,s])=>({m,n:s.n,a:s.a,q:s.q,...(s.agingSubgroup?{agingSubgroup:s.agingSubgroup}:{})}))
         .sort((x,y)=>y.a-x.a);
       byPkg[pkg]={a:g.a,q:g.q,skus};
       ta+=g.a; tq+=g.q;
@@ -3635,13 +3642,16 @@ function splitSalesPlanHeaderBlocks(headerRow){
 }
 
 function salesPlanBrandFromDetail(mat,a,pkgMap,brandNames){
-  const mapped=String(a?.group||pkgMap?.[String(mat)]||'').trim();
-  if(mapped) return mapped;
+  const explicit=String(a?.group||'').trim();
+  if(explicit) return explicit;
+  const mapped=String(pkgMap?.[String(mat)]||'').trim();
   const name=String(a?.name||'').trim();
-  // 판매계획(SF) 상세 C열 채널이 다이소이고 품명이 닥터베어면 신규 자재가 기준정보에
-  // 아직 등록되지 않았더라도 닥터베어(다이소)로 분류한다.
   const channels=Object.keys(a?.byChannel||{}).map(v=>String(v).trim());
-  if(channels.includes('다이소')&&name.includes('닥터베어')) return brandNames.has('다이소 닥터베어')?'다이소 닥터베어':'닥터베어(다이소)';
+  const daisoBear=channels.includes('다이소')&&name.includes('닥터베어');
+  // 분류가 비어 있는 다이소 신규 SKU가 이전 마스터 이름으로 새 그룹을 만들지 않게 한다.
+  if(daisoBear&&brandNames.has('닥터베어군')&&(!mapped||['닥터베어','닥터베어(다이소)','다이소 닥터베어'].includes(mapped))) return '닥터베어군';
+  if(mapped) return mapped;
+  if(daisoBear) return brandNames.has('다이소 닥터베어')?'다이소 닥터베어':'닥터베어(다이소)';
   if(name.includes('흑곰샷')) return brandNames.has('에너씨슬 흑곰샷')?'에너씨슬 흑곰샷':'흑곰샷';
   return '기타';
 }
@@ -5609,19 +5619,20 @@ function matrixSourceRows(mxData,ch,cats,f){
   const groups=new Set([...set].map(src=>src==='횡성'?'횡성':'횡성 외'));
   return ['횡성','횡성 외'].filter(group=>groups.has(group));
 }
-function matrixInventoryChannelRows(mxData,group,cats,f){
+function matrixBreakdownRows(mxData,group,cats,f,field){
   const totals=new Map();
   for(const cat of cats){
     for(const row of mxData[group]?.[cat]?.s||[]){
-      if(!row.inventoryChannel||!f.pass(row)) continue;
-      const channel=row.inventoryChannel;
-      totals.set(channel,(totals.get(channel)||0)+(row.amountEok??((row.a||0)/100)));
+      const label=row[field];
+      if(!label||!f.pass(row)) continue;
+      totals.set(label,(totals.get(label)||0)+(row.amountEok??((row.a||0)/100)));
     }
   }
   return [...totals].sort(([a,av],[b,bv])=>bv-av||a.localeCompare(b,'ko')).map(([channel])=>channel);
 }
-function matrixFilterForInventoryChannel(f,channel){
-  return {...f,on:true,pass:s=>f.pass(s)&&s.inventoryChannel===channel};
+function matrixFilterForBreakdown(f,subgroup,channel){
+  if(!subgroup&&!channel) return f;
+  return {...f,on:true,pass:s=>f.pass(s)&&(!subgroup||s.agingSubgroup===subgroup)&&(!channel||s.inventoryChannel===channel)};
 }
 function matrixFilterForSource(f,src){
   const isOther=src==='횡성 외';
@@ -5711,7 +5722,21 @@ function renderMatrix(){
 
   const rowSpecs=[];
   chs.forEach(ch=>{
-    const inventoryChannels=matrixInventoryChannelRows(mxData,ch,cats,f);
+    const subgroups=matrixBreakdownRows(mxData,ch,cats,f,'agingSubgroup');
+    if(subgroups.length){
+      const groupKey=`aging-parent:${mKey}:${ch}`;
+      const open=_agingGroupOpen.has(groupKey);
+      rowSpecs.push({ch,label:ch,parent:true,open,groupKey,detailLabel:'하위 품목군',countTotals:true});
+      if(open) subgroups.forEach(subgroup=>{
+        const channels=matrixBreakdownRows(mxData,ch,cats,matrixFilterForBreakdown(f,subgroup,''),'inventoryChannel');
+        const key=JSON.stringify(['aging-child',mKey,ch,subgroup]);
+        const channelOpen=_agingGroupOpen.has(key);
+        rowSpecs.push({ch,subgroup,label:subgroup,child:true,parent:channels.length>0,open:channelOpen,groupKey:key,detailLabel:'채널별',countTotals:false});
+        if(channelOpen) channels.forEach(inventoryChannel=>rowSpecs.push({ch,subgroup,inventoryChannel,label:inventoryChannel,child:true,depth:2,countTotals:false}));
+      });
+      return;
+    }
+    const inventoryChannels=matrixBreakdownRows(mxData,ch,cats,f,'inventoryChannel');
     if(inventoryChannels.length){
       const groupKey=`inventory-channel:${mKey}:${ch}`;
       const open=_agingGroupOpen.has(groupKey);
@@ -5731,14 +5756,14 @@ function renderMatrix(){
 
   rowSpecs.forEach(spec=>{
     const ch=spec.ch;
-    const rowF=spec.inventoryChannel?matrixFilterForInventoryChannel(f,spec.inventoryChannel):spec.src?matrixFilterForSource(f,spec.src):f;
-    const rowClass=spec.parent?'aging-parent-row':(spec.child?'aging-child-row':'');
+    const rowF=spec.src?matrixFilterForSource(f,spec.src):matrixFilterForBreakdown(f,spec.subgroup,spec.inventoryChannel);
+    const rowClass=[spec.parent?'aging-parent-row':'',spec.child?'aging-child-row':''].filter(Boolean).join(' ');
     const groupKey=htmlSafe(matrixDrillArg(spec.groupKey||`closed:${ch}`));
     const detailLabel=spec.detailLabel||'횡성 / 횡성 외';
     const groupClick=spec.parent?` onclick="toggleAgingGroup('${groupKey}')" onkeydown="if((event.key==='Enter'||event.key===' ')&&event.target===this){event.preventDefault();toggleAgingGroup('${groupKey}')}" role="button" tabindex="0" aria-expanded="${spec.open?'true':'false'}" title="${detailLabel} 재고 ${spec.open?'접기':'펼치기'}"`:'';
     const rowLabel=spec.parent
-      ?`<span class="aging-tree-caret">${spec.open?'▼':'▶'}</span>${htmlSafe(ch)}<span class="aging-tree-hint">${detailLabel} ${spec.open?'접기':'보기'}</span>`
-      :(spec.child?`<span class="aging-tree-caret">└</span>${htmlSafe(spec.label)}`:htmlSafe(spec.label||ch));
+      ?`<span class="aging-tree-caret">${spec.open?'▼':'▶'}</span>${htmlSafe(spec.label||ch)}<span class="aging-tree-hint">${detailLabel} ${spec.open?'접기':'보기'}</span>`
+      :(spec.child?`<span class="aging-tree-caret"${spec.depth===2?' style="margin-left:16px;"':''}>└</span>${htmlSafe(spec.label)}`:htmlSafe(spec.label||ch));
     html+=`<tr${rowClass?` class="${rowClass}"`:''}${groupClick}><td>${rowLabel}</td>`;
     let rowA=0,rowQ=0,rowRev=0;
     const rowRatioMatched=new Set(),rowRatioFallback=new Set();
@@ -5761,9 +5786,9 @@ function renderMatrix(){
       const isWarn=agingViewMode==='delivery'?(c==='납품일정 초과'||c==='환입'):c==='환입'||c==='유효기간 초과'||c==='6개월 미만'||c==='7개월 미만';
       const isDanger=agingViewMode==='delivery'?c==='납품일정 초과':c==='유효기간 초과'||c==='6개월 미만';
       const cellClass=isDanger?'danger':isWarn?'warn':'';
-      const key=`${ch}|${spec.src||''}|${c}${spec.inventoryChannel?`|채널:${spec.inventoryChannel}`:''}`;
+      const key=`${ch}|${spec.src||''}|${c}${spec.subgroup?`|하위:${spec.subgroup}`:''}${spec.inventoryChannel?`|채널:${spec.inventoryChannel}`:''}`;
       const activeClass=activeCell===key?' active':'';
-      const click=htmlSafe(`${spec.parent?'event.stopPropagation();':''}drilldown('${matrixDrillArg(ch)}','${matrixDrillArg(c)}','${matrixDrillArg(spec.src||'')}','${matrixDrillArg(spec.inventoryChannel||'')}')`);
+      const click=htmlSafe(`${spec.parent?'event.stopPropagation();':''}drilldown('${matrixDrillArg(ch)}','${matrixDrillArg(c)}','${matrixDrillArg(spec.src||'')}','${matrixDrillArg(spec.inventoryChannel||'')}','${matrixDrillArg(spec.subgroup||'')}')`);
       if(showUnit==='amt'){
         html+=`<td class="${cellClass}${activeClass}" onclick="${click}" title="${spec.label||ch} - ${c} 클릭하여 SKU 확인">
           <div class="cell-val">${fmtAmt(d.a)}</div>
@@ -5849,21 +5874,21 @@ function renderMatrix(){
   }
 }
 
-function drilldown(ch, cat, source='', inventoryChannel=''){
-  const key=`${ch}|${source||''}|${cat}${inventoryChannel?`|채널:${inventoryChannel}`:''}`;
+function drilldown(ch, cat, source='', inventoryChannel='', subgroup=''){
+  const key=`${ch}|${source||''}|${cat}${subgroup?`|하위:${subgroup}`:''}${inventoryChannel?`|채널:${inventoryChannel}`:''}`;
   if(activeCell===key){closeDrill();return;}
   activeCell=key;
   renderMatrix();
   const mxData=agingViewMode==='delivery'?(getMxDelivery(agingMonthKeyNow())||{}):(getAgingReportBuckets(getMx(agingMonthKeyNow()),agingMonthKeyNow())||{});
   const baseF=matrixSkuFilter();
-  const f=inventoryChannel?matrixFilterForInventoryChannel(baseF,inventoryChannel):source?matrixFilterForSource(baseF,source):baseF;
+  const f=source?matrixFilterForSource(baseF,source):matrixFilterForBreakdown(baseF,subgroup,inventoryChannel);
   const d=filterMatrixCell((mxData[ch]||{})[cat]||{a:0,q:0,s:[]},f);
   const skus=d.s||[];
   const panel=document.getElementById('drilldown');
   const title=document.getElementById('ddTitle');
   const body=document.getElementById('ddBody');
   const fTag=f.on?` <span class="tag gray" style="font-size:11px;padding:3px 9px;">${[f.srcF?`생산처 ${f.srcF}`:'',f.typeF].filter(Boolean).join(' · ')}</span>`:'';
-  title.innerHTML=`📦 ${[ch,source,inventoryChannel].filter(Boolean).map(htmlSafe).join(' · ')} — ${cat} 구간 SKU 상세 &nbsp;<span class="tag" style="background:${AGING_COL[cat]||'#888'};color:#fff;font-size:14px;padding:3px 12px;">${fmtAmt(d.a||0)} / ${formatQty(d.q||0)}</span>${fTag}`;
+  title.innerHTML=`📦 ${[ch,source,subgroup,inventoryChannel].filter(Boolean).map(htmlSafe).join(' · ')} — ${cat} 구간 SKU 상세 &nbsp;<span class="tag" style="background:${AGING_COL[cat]||'#888'};color:#fff;font-size:14px;padding:3px 12px;">${fmtAmt(d.a||0)} / ${formatQty(d.q||0)}</span>${fTag}`;
   loadDrillMemo(`${ch}|${source||''}|${cat}`);
 
   if(!skus.length){body.innerHTML=`<div style="padding:12px;color:var(--muted);">해당 데이터 없음</div>`;panel.classList.add('show');return;}
@@ -5969,7 +5994,10 @@ function renderPkgDelta(){
   if(!card||!tbl) return;
   const cur=UPLOADED?.pkg_snapshot, prev=UPLOADED?.pkg_prev;
   const sourceNote=document.getElementById('agingPkgSourceNote');
-  if(sourceNote) sourceNote.textContent=UPLOADED?.aging_pkg_source==='기준정보 J열'?'기준정보 J열(Aging 품목군)':'기준정보 시트의 자재코드별 품목군';
+  if(sourceNote){
+    const source=UPLOADED?.aging_pkg_source;
+    sourceNote.textContent=source===AGING_AE_AF_SOURCE?'기준정보 AE열(상위) → AF열(하위)':source==='기준정보 J열'?'기준정보 J열(Aging 품목군)':'기준정보 시트의 자재코드별 품목군';
+  }
   if(!cur?.byPkg||!prev?.byPkg){card.style.display='none';return;}
   card.style.display='';
   const unitTxt=pkgDeltaUnit==='amt'?'':'개';
@@ -6015,7 +6043,8 @@ function renderPkgDelta(){
   const overallTd=_pkgVal(cur.total)-_pkgVal(prev.total);
   const sub=document.getElementById('pkgDeltaSub');
   if(sub){
-    sub.textContent=`${prevWord}(${pLab}) → 당월(${cLab})${srcNote} · ${scoped?'해당 생산처':'전체'} ${_pkgFmt(tp)} → ${_pkgFmt(tc)} ${unitTxt} (${_pkgFmtDiff(td)}) · 증가 기여율은 전체 증감 기준 · 품목군 행을 클릭하면 SKU가 증감 큰 순으로 펼쳐집니다`;
+    const drillText=UPLOADED?.aging_pkg_source===AGING_AE_AF_SOURCE?'상위 품목군을 펼치면 하위 품목군 → SKU를 볼 수 있습니다':'품목군 행을 클릭하면 SKU가 증감 큰 순으로 펼쳐집니다';
+    sub.textContent=`${prevWord}(${pLab}) → 당월(${cLab})${srcNote} · ${scoped?'해당 생산처':'전체'} ${_pkgFmt(tp)} → ${_pkgFmt(tc)} ${unitTxt} (${_pkgFmtDiff(td)}) · 증가 기여율은 전체 증감 기준 · ${drillText}`;
     if(prev.pkgFrom?.includes('당월 기준정보')) sub.textContent+=' · 두 달 모두 당월 품목군 기준';
     sub.title=`기준일 ${pDay} → ${cDay}`;
   }
@@ -6033,20 +6062,22 @@ function renderPkgDelta(){
     <td class="r" style="font-weight:800;">${_pkgRate(tp,tc)}</td>
     <td class="r">—</td>
   </tr>`;
-  rows.forEach(r=>{
-    const open=_pkgDeltaOpen.has(r.k);
-    // 기여율은 '전체가 늘어난 몫을 누가 얼마나 차지했나'라서 늘어난 행에만 의미가 있다
-    const share=(overallTd>0&&r.d>0)?`${(r.d/overallTd*100).toFixed(1)}%`:'—';
-    h+=`<tr style="cursor:pointer;background:${open?'#eef2ff':'#fff'};" onclick="togglePkgDeltaRow('${String(r.k).replace(/'/g,"\\'")}')">
-      <td class="l" style="font-weight:800;color:var(--navy);">${open?'▾':'▸'} ${htmlSafe(r.k)}</td>
-      <td class="r">${_pkgFmt(r.p)}</td><td class="r">${_pkgFmt(r.c)}</td>
-      <td class="r" ${_pkgDiffCls(r.d)}>${_pkgFmtDiff(r.d)}</td>
-      <td class="r">${_pkgRate(r.p,r.c)}</td>
-      <td class="r" style="font-weight:${share==='—'?'400':'800'};">${share}</td>
-    </tr>`;
-    if(!open) return;
-    const pm=new Map((P.byPkg[r.k]?.skus||[]).map(s=>[String(s.m),s]));
-    const cm=new Map((C.byPkg[r.k]?.skus||[]).map(s=>[String(s.m),s]));
+  const breakdown=group=>{
+    const out=new Map();
+    for(const sku of group?.skus||[]){
+      const key=sku.agingSubgroup;
+      if(!key) continue;
+      if(!out.has(key)) out.set(key,{a:0,q:0,skus:[]});
+      const child=out.get(key);
+      child.a+=Number(sku.a)||0;
+      child.q+=Number(sku.q)||0;
+      child.skus.push(sku);
+    }
+    return out;
+  };
+  const renderSkus=(r,prevGroup,currGroup,padding)=>{
+    const pm=new Map((prevGroup?.skus||[]).map(s=>[String(s.m),s]));
+    const cm=new Map((currGroup?.skus||[]).map(s=>[String(s.m),s]));
     const mats=[...new Set([...pm.keys(),...cm.keys()])];
     const sk=mats.map(m=>{
       const p=_pkgVal(pm.get(m)), c=_pkgVal(cm.get(m));
@@ -6055,7 +6086,7 @@ function renderPkgDelta(){
     sk.forEach(s=>{
       const sShare=(r.d>0&&s.d>0)?`${(s.d/r.d*100).toFixed(1)}%`:'—';
       h+=`<tr style="background:#fafbff;">
-        <td class="l" style="padding-left:30px;font-size:11.5px;">
+        <td class="l" style="padding-left:${padding}px;font-size:11.5px;">
           <span style="color:var(--muted);">${htmlSafe(s.m)}</span> ${htmlSafe(s.n)}</td>
         <td class="r" style="font-size:11.5px;">${_pkgFmt(s.p)}</td>
         <td class="r" style="font-size:11.5px;">${_pkgFmt(s.c)}</td>
@@ -6064,7 +6095,29 @@ function renderPkgDelta(){
         <td class="r" style="font-size:11.5px;color:var(--muted);">${sShare}</td>
       </tr>`;
     });
-  });
+  };
+  const renderGroup=(r,key,prevGroup,currGroup,depth,denom)=>{
+    const open=_pkgDeltaOpen.has(key);
+    const share=(denom>0&&r.d>0)?`${(r.d/denom*100).toFixed(1)}%`:'—';
+    const action=`togglePkgDeltaRow('${htmlSafe(matrixDrillArg(key))}')`;
+    h+=`<tr style="cursor:pointer;background:${open?'#eef2ff':'#fff'};" onclick="${action}" aria-expanded="${open}">
+      <td class="l" style="padding-left:${depth?26:8}px;font-weight:800;color:var(--navy);">${open?'▾':'▸'} ${htmlSafe(r.k)}</td>
+      <td class="r">${_pkgFmt(r.p)}</td><td class="r">${_pkgFmt(r.c)}</td>
+      <td class="r" ${_pkgDiffCls(r.d)}>${_pkgFmtDiff(r.d)}</td>
+      <td class="r">${_pkgRate(r.p,r.c)}</td>
+      <td class="r" style="font-weight:${share==='—'?'400':'800'};">${share}</td>
+    </tr>`;
+    if(!open) return;
+    const prevChildren=depth?new Map():breakdown(prevGroup),currChildren=depth?new Map():breakdown(currGroup);
+    const children=[...new Set([...prevChildren.keys(),...currChildren.keys()])];
+    if(!children.length){renderSkus(r,prevGroup,currGroup,depth?46:30);return;}
+    children.sort((a,b)=>(currChildren.get(b)?.a||0)-(currChildren.get(a)?.a||0)||a.localeCompare(b,'ko')).forEach(k=>{
+      const previous=prevChildren.get(k),current=currChildren.get(k);
+      const p=_pkgVal(previous),c=_pkgVal(current);
+      renderGroup({k,p,c,d:c-p},JSON.stringify([key,k]),previous,current,1,r.d);
+    });
+  };
+  rows.forEach(r=>renderGroup(r,r.k,P.byPkg[r.k],C.byPkg[r.k],0,overallTd));
   h+=`</tbody>`;
   tbl.innerHTML=h;
 }
