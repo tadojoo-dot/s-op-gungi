@@ -5823,10 +5823,6 @@ function renderMatrix(){
       fNote.style.display='block';
       fNote.textContent=`※ 이 표에만 적용 중 (${parts.join(' · ')}) — 걸러진 건 이 표·SKU 드릴다운과 아래 품목군 전월대비(생산처만)입니다. 상단 KPI 카드와 재고 추이 차트는 현황 시트 기준 당월(${((agingZeroSixApplies()?agingZeroSixTotals(getKpiCurr()):getKpiCurr())?.['계']??0).toFixed(2)}억) 그대로입니다.`;
     }else fNote.style.display='none';
-    if(zeroSix){
-      fNote.style.display='block';
-      fNote.textContent=(parts.length?fNote.textContent+' ':'')+'※ 2026년 12월은 6개월 미만 재고를 임시로 0으로 표시합니다.';
-    }
   }
 }
 
