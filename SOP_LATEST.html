@@ -489,10 +489,10 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .sp-table .sp-name-col{width:9%;}
 .sp-table .sp-month-col{width:7%;}
 .sp-table .sp-cum-col{width:7%;}
-.sp-year-26 .sp-table{min-width:660px;}
-.sp-year-26 .sp-table td{white-space:normal;overflow-wrap:anywhere;}
-.sp-year-26 .sp-table tbody td:not(:first-child),
-.sp-year-26 .sp-table thead .sp-summary-row td:not(:first-child){font-size:12px;padding-inline:2px!important;}
+.sp-compact-year .sp-table{min-width:660px;}
+.sp-compact-year .sp-table td{white-space:normal;overflow-wrap:anywhere;}
+.sp-compact-year .sp-table tbody td:not(:first-child),
+.sp-compact-year .sp-table thead .sp-summary-row td:not(:first-child){font-size:12px;padding-inline:2px!important;}
 .sp-table .sp-hierarchy-toggle{display:flex;align-items:center;gap:4px;width:100%;padding:0;border:0;background:none;color:var(--navy);font:inherit;text-align:left;cursor:pointer;}
 .sp-hierarchy-toggle::before{content:"▸";flex:none;}
 .sp-hierarchy-toggle[aria-expanded="true"]::before{content:"▾";}
@@ -1063,6 +1063,7 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
         <div class="sp-toggle-group year">
           <button class="sc-btn" id="spYear25Btn" onclick="toggleSPYear(2025,this)">25년</button>
           <button class="sc-btn on" id="spYear26Btn" onclick="toggleSPYear(2026,this)">26년</button>
+          <button class="sc-btn" id="spYear27Btn" onclick="toggleSPYear(2027,this)">27년</button>
         </div>
         <div class="sp-toggle-group">
           <button class="sc-btn on" id="spBrandBtn" onclick="toggleSP('brand',this)">브랜드별</button>
@@ -1079,7 +1080,7 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
       </div>
     </div>
     <div class="sec-body">
-      <div class="sp-overview-grid sp-year-26" id="spOverviewGrid">
+      <div class="sp-overview-grid sp-compact-year" id="spOverviewGrid">
         <div><div class="cw" style="height:300px;"><canvas id="spChart"></canvas></div></div>
         <div class="sp-table-pane"><div id="spTableWrap"></div></div>
       </div>
@@ -10459,7 +10460,7 @@ function toggleSP(mode, btn){
 }
 function toggleSPYear(year, btn){
   spYear = year;
-  document.querySelectorAll('#spYear25Btn,#spYear26Btn').forEach(b=>b.classList.remove('on'));
+  document.querySelectorAll('.sp-toggle-group.year .sc-btn').forEach(b=>b.classList.remove('on'));
   btn.classList.add('on');
   // 25년은 전년(24년) 데이터가 없어 전년비 계산 불가 → 전년비 선택 중이면 매출로 자동 전환하고 버튼 비활성화
   ['spMetricYoyBtn','spMetricCumYoyBtn'].forEach(id=>{
@@ -10500,17 +10501,14 @@ function getSPRows(mode=spMode){
   return clean(fallback);
 }
 function getSPTarget(){
-  if(spYear===2025) return null; // 25년은 사업계획 목표 미보유
+  if(spYear===2025) return null;
   return UPLOADED?.sales_plan?.__summary?.target||null;
 }
 function spRawValue(row,m,periods){
-  // 25년 뷰: prevActual(=2025 실적 12개월)을 그대로 표시 (전 구간 실적)
-  if(spYear===2025) return Number(row.prevActual?.[m-1])||0;
   const ai=periods.actualMonths.indexOf(m);
-  if(ai>=0) return Number(row.actual?.[ai])||0;
-  const mappedPi=periods.planSourceIndex?.[m];
-  const pi=Number.isInteger(mappedPi)?mappedPi:periods.planMonths.indexOf(m);
-  if(pi>=0) return (Number(row.plan?.[pi])||0)*spPlanAdjustment(m,periods);
+  if(ai>=0) return Number(row[periods.actualSource]?.[ai])||0;
+  const pi=periods.planSourceIndex?.[m];
+  if(pi!=null) return (Number(row.plan?.[pi])||0)*spPlanAdjustment(m,periods);
   return null;
 }
 // 순매출 배율 — 예전에는 '다이소 ×1.0 / 나머지 ×0.83' 하드코딩이었는데, 실제 할인율이 달마다
@@ -10529,11 +10527,10 @@ function getSPNetTotals(periods){
   if(!net) return null;
   const pick=v=>{const n=Number(v);return Number.isFinite(n)&&n>0?n:null;};
   return periods.displayMonths.map(m=>{
-    if(spYear===2025) return pick(net.prevActual?.[m-1]);
     const ai=periods.actualMonths.indexOf(m);
-    if(ai>=0) return pick(net.actual?.[ai]);
-    const pi=periods.planMonths.indexOf(m);
-    if(pi>=0){
+    if(ai>=0) return pick(net[periods.actualSource]?.[ai]);
+    const pi=periods.planSourceIndex?.[m];
+    if(pi!=null){
       const source=pick(net.plan?.[pi]);
       return source==null?null:source*spPlanAdjustment(m,periods);
     }
@@ -10593,19 +10590,23 @@ function getSPBrandNetFactors(periods){
     return brandGross>0?net/brandGross:null;
   });
 }
-function getSPPeriods(rows){
-  if(spYear===2025){
-    // 25년: 전 구간 확정 실적, 계획 구간 없음
-    return {actualMonths:[1,2,3,4,5,6,7,8,9,10,11,12],planMonths:[],displayMonths:[1,2,3,4,5,6,7,8,9,10,11,12]};
-  }
+function getSPPeriods(){
+  const displayMonths=Array.from({length:12},(_,i)=>i+1);
   const summary=UPLOADED?.sales_plan?.__summary;
-  const actualMonths=summary?.actualMonths?.length?summary.actualMonths:[1,2,3,4,5];
+  const baseYear=Number(summary?.__layout?.baseYear)||2026;
+  const baseActualMonths=summary?.actualMonths?.length?summary.actualMonths:[1,2,3,4,5];
+  if(spYear===2025){
+    return {actualMonths:displayMonths,actualSource:'prevActual',planMonths:[],displayMonths};
+  }
+  const actualMonths=spYear===baseYear?baseActualMonths:spYear===baseYear-1?displayMonths:[];
+  const actualSource=spYear===baseYear-1?'prevActual':'actual';
+  const priorSource=spYear===baseYear+1?'actual':'prevActual';
+  const priorMonths=spYear===baseYear+1?baseActualMonths:spYear===baseYear?displayMonths:[];
   const rawPlanMonths=summary?.planMonths?.length?summary.planMonths:[6,7,8,9,10];
   // SF 계획은 5개월 롤링이라 연말에는 [9,10,11,12,1]처럼 다음 해 월이 붙는다.
   // 화면은 선택 연도의 1~12월만 표시하므로 다음 해 1월을 계획 colspan에 포함하면
   // 월 데이터는 12칸인데 헤더만 13칸이 되어 누계가 한 칸 오른쪽으로 밀린다.
   // 계획 월의 순서가 작아지는 지점에서 연도를 넘기고, 현재 표시 연도에 속한 월만 남긴다.
-  const baseYear=Number(summary?.__layout?.baseYear)||spYear;
   let planYear=baseYear,prevPlanMonth=null;
   const actualSet=new Set(actualMonths.map(Number));
   const planEntries=rawPlanMonths.map((raw,index)=>{
@@ -10619,9 +10620,12 @@ function getSPPeriods(rows){
   const planSourceIndex=Object.fromEntries(planEntries.map(p=>[p.month,p.index]));
   return {
     actualMonths,
+    actualSource,
     planMonths,
     planSourceIndex,
-    displayMonths:[1,2,3,4,5,6,7,8,9,10,11,12]
+    priorSource,
+    priorMonths,
+    displayMonths
   };
 }
 function getSPGapMonths(periods){
@@ -10632,15 +10636,19 @@ function getSPGapMonths(periods){
   for(let m=lastActual+1;m<firstPlan;m++) gaps.push(m);
   return gaps;
 }
-function spPointSeries(row,periods=getSPPeriods([row])){
+function spPointSeries(row,periods=getSPPeriods()){
   const current=periods.displayMonths.map((m,i)=>{
     const value=spRawValue(row,m,periods);
     if(value==null) return null;
     return value*(spMetric==='net'?spNetFactor(row,i,periods):1);
   });
-  const prev=periods.displayMonths.map((m,i)=>(spYear===2025?0:(Number(row.prevActual?.[m-1])||0))*(spMetric==='net'?spNetFactor(row,i,periods):1));
+  const prev=periods.displayMonths.map((m,i)=>{
+    const index=periods.priorMonths?.indexOf(m)??-1;
+    const value=index>=0?Number(row[periods.priorSource]?.[index])||0:0;
+    return value*(spMetric==='net'?spNetFactor(row,i,periods):1);
+  });
   const cumulCurrent=current.reduce((s,v)=>s+(Number(v)||0),0);
-  const cumulPrev=prev.reduce((s,v)=>s+(Number(v)||0),0);
+  const cumulPrev=prev.reduce((s,v,i)=>s+(current[i]==null?0:Number(v)||0),0);
   if(spMetric==='amount'||spMetric==='net') return {current,prev,values:current,cumul:cumulCurrent};
   let currCum=0,prevCum=0;
   const values=current.map((v,i)=>{
@@ -10654,8 +10662,8 @@ function spPointSeries(row,periods=getSPPeriods([row])){
   const cumul=cumulPrev>0?(cumulCurrent/cumulPrev-1)*100:null;
   return {current,prev,values,cumul};
 }
-function spMetricTotalValues(rows,periods=getSPPeriods(rows)){
-  const totalCurrent=Array(periods.displayMonths.length).fill(0);
+function spMetricTotalValues(rows,periods=getSPPeriods()){
+  const totalCurrent=periods.displayMonths.map(m=>periods.actualMonths.includes(m)||periods.planMonths.includes(m)?0:null);
   const totalPrev=Array(totalCurrent.length).fill(0);
   rows.forEach(row=>{
     const s=spPointSeries({...row},periods);
@@ -10663,10 +10671,11 @@ function spMetricTotalValues(rows,periods=getSPPeriods(rows)){
     s.prev.forEach((v,i)=>totalPrev[i]+=v);
   });
   const cumulCurrent=totalCurrent.reduce((s,v)=>s+(Number(v)||0),0);
-  const cumulPrev=totalPrev.reduce((s,v)=>s+(Number(v)||0),0);
+  const cumulPrev=totalPrev.reduce((s,v,i)=>s+(totalCurrent[i]==null?0:Number(v)||0),0);
   if(spMetric==='amount'||spMetric==='net') return {values:totalCurrent,cumul:cumulCurrent};
   let currCum=0,prevCum=0;
   const values=totalCurrent.map((v,i)=>{
+    if(v==null) return null;
     if(spMetric==='cumYoy'){
       currCum+=v; prevCum+=totalPrev[i];
       return prevCum>0?(currCum/prevCum-1)*100:null;
@@ -10675,15 +10684,14 @@ function spMetricTotalValues(rows,periods=getSPPeriods(rows)){
   });
   return {values,cumul:cumulPrev>0?(cumulCurrent/cumulPrev-1)*100:null};
 }
-function spTargetSeries(periods=getSPPeriods([])){
+function spTargetSeries(periods=getSPPeriods()){
   const target=getSPTarget();
   if(!target) return {values:periods.displayMonths.map(()=>null),cumul:null};
   const values=periods.displayMonths.map(m=>{
     const ai=periods.actualMonths.indexOf(m);
-    if(ai>=0) return Number(target.actual?.[ai])||0;
-    const mappedPi=periods.planSourceIndex?.[m];
-    const pi=Number.isInteger(mappedPi)?mappedPi:periods.planMonths.indexOf(m);
-    if(pi>=0) return Number(target.plan?.[pi])||0;
+    if(ai>=0&&periods.actualSource==='actual') return Number(target.actual?.[ai])||null;
+    const pi=periods.planSourceIndex?.[m];
+    if(pi!=null) return Number(target.plan?.[pi])||null;
     return null;
   });
   return {values,cumul:values.reduce((s,v)=>s+(Number(v)||0),0)};
@@ -10753,9 +10761,9 @@ function spTableMonthGroups(periods){
 }
 function renderSP(){
   safeDestroyChart('spChart'); spChart=null;
-  document.getElementById('spOverviewGrid')?.classList.toggle('sp-year-26',spYear===2026);
+  document.getElementById('spOverviewGrid')?.classList.toggle('sp-compact-year',spYear!==2025);
   const rows = getSPRows();
-  const periods=getSPPeriods(rows);
+  const periods=getSPPeriods();
   const labels = periods.displayMonths.map(m=>periods.planMonths.includes(m)?`${m}월(P)`:`${m}월`);
   const metricNote=document.getElementById('spMetricNote');
   if(metricNote){
@@ -10769,7 +10777,8 @@ function renderSP(){
       const rangeTxt=months=>months.length?(months.length===1?`${months[0]}월`:`${Math.min(...months)}~${Math.max(...months)}월`):'-';
       const gaps=getSPGapMonths(periods);
       const gapHtml=gaps.length?` &nbsp;<span style="color:#ffd166;font-weight:900;">⚠ ${gaps.join(',')}월 구간 비어있음 — 원본 판매계획(SF) 시트 실적 구간 확인 필요</span>`:'';
-      periodNote.innerHTML=`단위: 억원 &nbsp;|&nbsp; ${rangeTxt(periods.actualMonths)}: 실적 &nbsp;/&nbsp; ${rangeTxt(periods.planMonths)}: 계획${gapHtml}`;
+      const ranges=[periods.actualMonths.length?`${rangeTxt(periods.actualMonths)} 실적`:'',periods.planMonths.length?`${rangeTxt(periods.planMonths)} 계획`:''].filter(Boolean);
+      periodNote.innerHTML=`단위: 억원 &nbsp;|&nbsp; ${ranges.join(' / ')||'등록된 실적·계획 없음'}${gapHtml}`;
     }
   }
 
@@ -10792,7 +10801,7 @@ function renderSP(){
       borderDashOffset:0, datalabels:{display:false}},
     ];
   }).flat();
-  const spTotalLabels=totalValues.map(v=>`합계 ${fmtSPMetric(v)}${(spMetric==='amount'||spMetric==='net')?'억':''}`);
+  const spTotalLabels=totalValues.map(v=>v==null?'':`합계 ${fmtSPMetric(v)}${(spMetric==='amount'||spMetric==='net')?'억':''}`);
 
   const canvas = document.getElementById('spChart');
   if(hasChart()){
@@ -10807,7 +10816,7 @@ function renderSP(){
           position:'right',
           labels:{
             font:{size:10}, boxWidth:10, padding:6,
-            filter:(item)=>item.text.includes('실적')
+            filter:(item)=>item.datasetIndex%2===(periods.actualMonths.length?0:1)
           }
         },
         tooltip:{mode:'index',intersect:false,
