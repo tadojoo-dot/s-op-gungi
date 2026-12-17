@@ -10572,7 +10572,6 @@ const SP_NET_FALLBACK=0.83;
 function spPlanAdjustment(month,periods){
   if(!periods.planMonths.includes(month)) return 1;
   if(spYear===2026&&month===12) return 0.91;
-  if(spYear===2027&&(month===1||month===2)) return 1.02;
   return 1;
 }
 function getSPNetTotals(periods){
