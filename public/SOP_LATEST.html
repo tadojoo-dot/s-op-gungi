@@ -10574,6 +10574,7 @@ function spRawValue(row,m,periods){
 // 이러면 채널 합계가 시트 순매출과 정확히 일치하면서 채널별 성격도 유지된다.
 // 순매출 행이 없는 옛 파일은 null을 돌려주고 호출부가 기존 0.83으로 폴백한다(무회귀).
 const SP_NET_FALLBACK=0.83;
+const SP_DEC_2026_NET_PLAN={'다이소':23,'직영몰':22,'쿠팡':6.3,'스/스':7};
 function getSPNetTotals(periods){
   const net=UPLOADED?.sales_plan?.__summary?.net;
   if(!net) return null;
@@ -10688,10 +10689,32 @@ function getSPGapMonths(periods){
   for(let m=lastActual+1;m<firstPlan;m++) gaps.push(m);
   return gaps;
 }
+function spDecemberPlan(row,periods){
+  const net=spMetric==='net';
+  const channelPlan=(channel)=>{
+    const source=spRawValue(channel,12,periods);
+    const name=channel.name.trim();
+    const fixedNet=SP_DEC_2026_NET_PLAN[name];
+    if(fixedNet!==undefined) return net?fixedNet:fixedNet/(name==='다이소'?1:0.83);
+    return net?source*(getSPChannelNetFactors(periods)[11]??SP_NET_FALLBACK):source;
+  };
+  const source=spRawValue(row,12,periods);
+  const channels=getSPRows('ch');
+  if(spMode==='brand'){
+    const brandTotal=getSPRows('brand').reduce((sum,brand)=>sum+spRawValue(brand,12,periods),0);
+    const channelTotal=channels.reduce((sum,channel)=>sum+channelPlan(channel),0);
+    return brandTotal?source/brandTotal*channelTotal:source;
+  }
+  if(!row.channelName) return channelPlan(row);
+  const parent=channels.find(channel=>channel.name===row.channelName);
+  const parentSource=parent&&spRawValue(parent,12,periods);
+  return parentSource?source/parentSource*channelPlan(parent):source;
+}
 function spPointSeries(row,periods=getSPPeriods()){
   const current=periods.displayMonths.map((m,i)=>{
     const value=spRawValue(row,m,periods);
     if(value==null) return null;
+    if(spYear===2026&&m===12&&periods.planMonths.includes(m)) return spDecemberPlan(row,periods);
     return value*(spMetric==='net'?spNetFactor(row,i,periods):1);
   });
   const prev=periods.displayMonths.map((m,i)=>{
