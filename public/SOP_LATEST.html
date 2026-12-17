@@ -112,7 +112,8 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 /* filters inside dark sec-head */
 .sec-head select,.sec-head input{background:#fff;color:var(--text);border:1px solid rgba(255,255,255,.3);}
 .sp-head-controls{display:grid;grid-template-columns:auto auto auto 118px;align-items:center;gap:8px 12px;flex:0 0 auto;}
-.sp-head-controls .sp-period-controls{grid-row:2;grid-column:1;}
+.sp-head-controls .sp-period-controls{grid-row:1;grid-column:1;}
+.sp-head-controls .sp-toggle-group.year{grid-row:1;grid-column:2;}
 .sp-head-controls #spPeriodNote{grid-row:2;grid-column:2/-1;justify-self:start;margin-top:2px;}
 .sp-toggle-group{display:flex;gap:6px;flex:0 0 auto;}
 .sp-toggle-group.metric .sc-btn{width:78px;height:36px;padding:0 4px;font-size:10px;line-height:1.15;text-align:center;justify-content:center;white-space:normal;}
@@ -487,11 +488,11 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .sp-table th{font-size:13px;font-weight:900;}
 .sp-table td{font-size:12.5px;font-weight:700;}
 .sp-table th,.sp-table td{box-sizing:border-box;white-space:nowrap;}
-.sp-table col.sp-name-col{width:60px;}
+.sp-table col.sp-name-col{width:124px;}
 .sp-table col.sp-cum-col{width:48px;}
 .sp-table th.sp-month-col{height:44px;}
 .sp-period-coverage{display:block;font-size:10px;font-weight:700;}
-.sp-compact-year .sp-table{min-width:660px;}
+.sp-compact-year .sp-table{min-width:724px;}
 .sp-compact-year .sp-table td{white-space:normal;overflow-wrap:anywhere;}
 .sp-compact-year .sp-table tbody td:not(:first-child),
 .sp-compact-year .sp-table thead .sp-summary-row td:not(:first-child){font-size:12px;padding-inline:2px!important;}
