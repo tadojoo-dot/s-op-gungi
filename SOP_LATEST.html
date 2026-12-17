@@ -10546,9 +10546,12 @@ function spRawValue(row,m,periods){
 // 이러면 채널 합계가 시트 순매출과 정확히 일치하면서 채널별 성격도 유지된다.
 // 순매출 행이 없는 옛 파일은 null을 돌려주고 호출부가 기존 0.83으로 폴백한다(무회귀).
 const SP_NET_FALLBACK=0.83;
-// 2026년 12월 매출·순매출 계획을 채널/브랜드 모두 91%로 조정한다.
+// 월별 표시 배율을 매출과 순매출 계획에 동일하게 적용한다.
 function spPlanAdjustment(month,periods){
-  return spYear===2026&&month===12&&periods.planMonths.includes(12)?0.91:1;
+  if(!periods.planMonths.includes(month)) return 1;
+  if(spYear===2026&&month===12) return 0.91;
+  if(spYear===2027&&(month===1||month===2)) return 1.02;
+  return 1;
 }
 function getSPNetTotals(periods){
   const net=UPLOADED?.sales_plan?.__summary?.net;
@@ -10812,7 +10815,9 @@ function renderSP(){
       const gaps=getSPGapMonths(periods);
       const gapHtml=gaps.length?` &nbsp;<span style="color:#ffd166;font-weight:900;">⚠ ${gaps.join(',')}월 구간 비어있음 — 원본 판매계획(SF) 시트 실적 구간 확인 필요</span>`:'';
       const ranges=[periods.actualMonths.length?`${rangeTxt(periods.actualMonths)} 실적`:'',periods.planMonths.length?`${rangeTxt(periods.planMonths)} 계획`:''].filter(Boolean);
-      periodNote.innerHTML=`단위: 억원 &nbsp;|&nbsp; ${ranges.join(' / ')||'등록된 실적·계획 없음'}${gapHtml}`;
+      const raisedMonths=periods.planMonths.filter(m=>spPlanAdjustment(m,periods)>1);
+      const raisedNote=raisedMonths.length?` &nbsp;|&nbsp; ${rangeTxt(raisedMonths)} 계획 2% 상향`:'';
+      periodNote.innerHTML=`단위: 억원 &nbsp;|&nbsp; ${ranges.join(' / ')||'등록된 실적·계획 없음'}${raisedNote}${gapHtml}`;
     }
   }
 
