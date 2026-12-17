@@ -2754,6 +2754,12 @@ function handleUpload(file){
       const salesPlanSheet=findSheetName(wb,'판매계획(SF)')||findSheetName(wb,'판매계획');
       if(salesPlanSheet){
         result.sales_plan=parseSalesPlanSheet(wb.Sheets[salesPlanSheet],pkgMap);
+        const targetSheet=wb.SheetNames.find(name=>/^(?:20)?27년사업계획$/.test(name.replace(/\s/g,'')));
+        if(targetSheet){
+          const target=parseAnnualSalesTarget(wb.Sheets[targetSheet]);
+          if(target) result.sales_plan.__summary.annualTargets={2027:target};
+          else warnings.push(`${targetSheet}: 합계 행의 연간·월별 목표를 읽을 수 없습니다`);
+        }
         const spCount=Object.keys(result.sales_plan).length;
         const hasTarget=!!result.sales_plan?.__summary?.target;
         if(spCount>0) warnings.push(`${salesPlanSheet}: ${spCount.toLocaleString()}개 SKU 단가/실적 반영${hasTarget?' · 사업계획 목표 반영':' · 사업계획 목표 미인식'}`);
@@ -3904,6 +3910,28 @@ function parseSalesPlanSheet(ws,pkgMap){
     result[mat]={mat,name:a.name||'',monthly,unitPrice,planAmt,planQty,byChannel};
   });
   return result;
+}
+function parseAnnualSalesTarget(ws){
+  const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+  const labels=row=>row.map(value=>String(value).replace(/\s/g,''));
+  const headerIndex=rows.findIndex(row=>{
+    const columns=labels(row);
+    return columns.includes('채널')&&columns.includes('연간')&&columns.includes('1월');
+  });
+  if(headerIndex<0) return null;
+  const header=labels(rows[headerIndex]);
+  const channelCol=header.indexOf('채널');
+  const total=rows.slice(headerIndex+1).find(row=>String(row[channelCol]).replace(/\s/g,'')==='합계');
+  if(!total) return null;
+  const amount=col=>{
+    const value=total[col];
+    if(value===''||value==null) return null;
+    const n=Number(String(value).replace(/,/g,''));
+    return Number.isFinite(n)?n:null;
+  };
+  const monthly=Array.from({length:12},(_,i)=>amount(header.indexOf(`${i+1}월`)));
+  const annual=amount(header.indexOf('연간'));
+  return annual!=null&&monthly.some(value=>value!=null)?{annual,monthly}:null;
 }
 function parseSalesPlanSummaryRows(rows,skuHeader){
   const groups={brand:[],ch:[],target:null};
@@ -10685,6 +10713,8 @@ function spMetricTotalValues(rows,periods=getSPPeriods()){
   return {values,cumul:cumulPrev>0?(cumulCurrent/cumulPrev-1)*100:null};
 }
 function spTargetSeries(periods=getSPPeriods()){
+  const annual=UPLOADED?.sales_plan?.__summary?.annualTargets?.[spYear];
+  if(annual) return {values:periods.displayMonths.map(month=>annual.monthly[month-1]??null),cumul:annual.annual};
   const target=getSPTarget();
   if(!target) return {values:periods.displayMonths.map(()=>null),cumul:null};
   const values=periods.displayMonths.map(m=>{
@@ -10713,16 +10743,20 @@ function spGoalRowsHtml(totalSeries,targetSeries,periods){
       <tr class="sp-summary-row sp-goal-rate-row"><td style="padding:5px 8px;">달성률</td>${emptyCells}<td style="padding:5px 4px;text-align:right;">-</td></tr>
       <tr class="sp-summary-row sp-goal-rate-row"><td style="padding:5px 8px;">누계 달성률</td>${emptyCells}<td style="padding:5px 4px;text-align:right;">-</td></tr>`;
   }
+  const planOnly=!periods.actualMonths.length&&periods.planMonths.length>0;
+  const rateLabel=planOnly?'계획/목표':'달성률';
   let actualCum=0,targetCum=0;
   const monthlyRates=totalSeries.values.map((v,i)=>{
     const target=Number(targetValues[i])||0;
-    return target>0?(Number(v)||0)/target*100:null;
+    return v!=null&&target>0?v/target*100:null;
   });
   const cumulRates=totalSeries.values.map((v,i)=>{
-    actualCum+=Number(v)||0;
-    targetCum+=Number(targetValues[i])||0;
-    return targetCum>0?actualCum/targetCum*100:null;
+    if(monthlyRates[i]==null) return null;
+    actualCum+=v;
+    targetCum+=targetValues[i];
+    return actualCum/targetCum*100;
   });
+  const cumulRate=targetCum>0?actualCum/targetCum*100:null;
   return `
     <tr class="sp-summary-row sp-goal-row">
       <td style="padding:5px 8px;">사업계획 목표</td>
@@ -10730,14 +10764,14 @@ function spGoalRowsHtml(totalSeries,targetSeries,periods){
       <td style="padding:5px 4px;text-align:right;">${fmtSPMetric(targetSeries.cumul)}</td>
     </tr>
     <tr class="sp-summary-row sp-goal-rate-row">
-      <td style="padding:5px 8px;">달성률</td>
+      <td style="padding:5px 8px;">${rateLabel}</td>
       ${monthlyRates.map(v=>`<td class="${spGoalRateClass(v)}" style="padding:5px 4px;text-align:right;">${fmtSPGoalRate(v)}</td>`).join('')}
-      <td class="${spGoalRateClass(totalSeries.cumul/(targetSeries.cumul||0)*100)}" style="padding:5px 4px;text-align:right;">${fmtSPGoalRate(targetSeries.cumul>0?totalSeries.cumul/targetSeries.cumul*100:null)}</td>
+      <td class="${spGoalRateClass(cumulRate)}" style="padding:5px 4px;text-align:right;" title="판매 금액과 목표가 모두 있는 월의 합계 기준">${fmtSPGoalRate(cumulRate)}</td>
     </tr>
     <tr class="sp-summary-row sp-goal-rate-row">
-      <td style="padding:5px 8px;">누계 달성률</td>
+      <td style="padding:5px 8px;">누계 ${rateLabel}</td>
       ${cumulRates.map(v=>`<td class="${spGoalRateClass(v)}" style="padding:5px 4px;text-align:right;">${fmtSPGoalRate(v)}</td>`).join('')}
-      <td class="${spGoalRateClass(totalSeries.cumul/(targetSeries.cumul||0)*100)}" style="padding:5px 4px;text-align:right;">${fmtSPGoalRate(targetSeries.cumul>0?totalSeries.cumul/targetSeries.cumul*100:null)}</td>
+      <td class="${spGoalRateClass(cumulRate)}" style="padding:5px 4px;text-align:right;" title="판매 금액과 목표가 모두 있는 월의 합계 기준">${fmtSPGoalRate(cumulRate)}</td>
     </tr>`;
 }
 function fmtSPMetric(v){
