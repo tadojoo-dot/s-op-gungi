@@ -10700,13 +10700,30 @@ function spDecemberPlan(row,periods){
   };
   const source=spRawValue(row,12,periods);
   const channels=getSPRows('ch');
+  const groupPlans=channel=>(channel.productGroups||[])
+    .filter(group=>!group.isSummaryDifference)
+    .map(group=>({name:group.name,plan:spRawValue(group,12,periods)}));
   if(spMode==='brand'){
-    const brandTotal=getSPRows('brand').reduce((sum,brand)=>sum+spRawValue(brand,12,periods),0);
-    const channelTotal=channels.reduce((sum,channel)=>sum+channelPlan(channel),0);
-    return brandTotal?source/brandTotal*channelTotal:source;
+    const brands=getSPRows('brand');
+    const names=new Set(brands.map(brand=>brand.name));
+    const otherBrand=names.has('기타')?'기타':brands[0]?.name;
+    const brandTotal=brands.reduce((sum,brand)=>sum+spRawValue(brand,12,periods),0);
+    return channels.reduce((sum,channel)=>{
+      const groups=groupPlans(channel);
+      const groupTotal=groups.reduce((total,group)=>total+group.plan,0);
+      const brandPlan=groups.reduce((total,group)=>{
+        const name=names.has(group.name)?group.name:otherBrand;
+        return total+(name===row.name?group.plan:0);
+      },0);
+      const share=groupTotal?brandPlan/groupTotal:brandTotal?source/brandTotal:Number(row.name===otherBrand);
+      return sum+channelPlan(channel)*share;
+    },0);
   }
   if(!row.channelName) return channelPlan(row);
   const parent=channels.find(channel=>channel.name===row.channelName);
+  if(!parent) return source;
+  const groupTotal=groupPlans(parent).reduce((sum,group)=>sum+group.plan,0);
+  if(groupTotal) return row.isSummaryDifference?0:source/groupTotal*channelPlan(parent);
   const parentSource=parent&&spRawValue(parent,12,periods);
   return parentSource?source/parentSource*channelPlan(parent):source;
 }
