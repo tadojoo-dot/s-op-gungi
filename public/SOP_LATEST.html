@@ -10575,7 +10575,7 @@ function spRawValue(row,m,periods){
 // 순매출 행이 없는 옛 파일은 null을 돌려주고 호출부가 기존 0.83으로 폴백한다(무회귀).
 const SP_NET_FALLBACK=0.83;
 const SP_DEC_2026_NET_PLAN={'다이소':23,'직영몰':22,'쿠팡':6.3,'스/스':7};
-const SP_2027_DAISO_PLAN={1:25,2:22};
+const SP_2027_DAISO_PLAN={1:25,2:24.5};
 function getSPNetTotals(periods){
   const net=UPLOADED?.sales_plan?.__summary?.net;
   if(!net) return null;
