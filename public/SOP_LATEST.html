@@ -484,7 +484,9 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .psi-tbl.monthly th.psi-sub.c{text-align:center;}
 .psi-tbl.monthly th.psi-sub.muted{color:#8189b8;font-weight:700;}
 .sp-overview-grid{display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr);gap:14px;align-items:start;}
-.sp-table-pane{height:460px;overflow:auto;min-width:0;scrollbar-gutter:stable;}
+.sp-table-pane{height:460px;display:flex;flex-direction:column;min-width:0;scrollbar-gutter:stable;}
+#spTableUnit{flex:none;height:18px;text-align:right;font-size:10px;line-height:16px;font-weight:700;color:var(--muted);}
+#spTableWrap{flex:1;min-height:0;overflow:auto;}
 .sp-table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;min-width:0;}
 .sp-table th{font-size:13px;font-weight:900;}
 .sp-table td{font-size:12.5px;font-weight:700;}
@@ -1092,7 +1094,7 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
     <div class="sec-body">
       <div class="sp-overview-grid sp-compact-year" id="spOverviewGrid">
         <div><div class="cw" style="height:300px;"><canvas id="spChart"></canvas></div></div>
-        <div class="sp-table-pane"><div id="spTableWrap"></div></div>
+        <div class="sp-table-pane"><div id="spTableUnit">단위: 억원</div><div id="spTableWrap"></div></div>
       </div>
       <div class="sp-sim">
         <div class="sp-sim-title">판매 시뮬레이션</div>
@@ -10827,6 +10829,8 @@ function spTableColumnGroups(columns){
 function renderSP(){
   safeDestroyChart('spChart'); spChart=null;
   document.getElementById('spOverviewGrid')?.classList.toggle('sp-compact-year',spYear!==2025);
+  const unitNote=document.getElementById('spTableUnit');
+  if(unitNote) unitNote.textContent=(spMetric==='amount'||spMetric==='net')?'단위: 억원':'단위: %';
   const rows = getSPRows();
   const periods=getSPPeriods();
   const columns=spPeriodColumns(periods);
