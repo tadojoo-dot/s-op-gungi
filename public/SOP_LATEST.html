@@ -5448,8 +5448,7 @@ function renderTrendChart(){
   const cats=['18개월 이상','18개월 미만','15개월 미만','12개월 미만','9개월 미만','7개월 미만','6개월 미만','유효기간 초과','환입'];
   const datasets=cats.map(cat=>({
     type:'bar',label:cat,
-    data:labels.map(dt=>Math.round((trendSrc[dt][cat]||0)*10)/10),
-    rawData:labels.map(dt=>trendSrc[dt][cat]||0),
+    data:labels.map(dt=>trendSrc[dt][cat]||0),
     // 선택월 = 진한색, 나머지 = 50% 투명
     backgroundColor:labels.map(dt=>dt===curMonth?AGING_COL[cat]:AGING_COL[cat]+'80'),
     borderRadius:{topLeft:cat==='환입'?4:0,topRight:cat==='환입'?4:0,bottomLeft:0,bottomRight:0},
@@ -5473,7 +5472,8 @@ function renderTrendChart(){
       plugins:{
         legend:{position:'bottom',labels:{font:{size:10},boxWidth:11,padding:4}},
         tooltip:{mode:'index',intersect:false,callbacks:{
-          label:c=>`${c.dataset.label}: ${fmtAmt(c.parsed.y)}`
+          label:c=>`${c.dataset.label}: ${fmtAmt(c.parsed.y)}`,
+          afterBody:items=>`합계: ${fmtAmt(items.reduce((sum,item)=>sum+(item.parsed.y||0),0))}`
         }},
         datalabels:{display:false}
       },
