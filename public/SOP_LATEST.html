@@ -10568,12 +10568,6 @@ function spRawValue(row,m,periods){
 // 이러면 채널 합계가 시트 순매출과 정확히 일치하면서 채널별 성격도 유지된다.
 // 순매출 행이 없는 옛 파일은 null을 돌려주고 호출부가 기존 0.83으로 폴백한다(무회귀).
 const SP_NET_FALLBACK=0.83;
-// 2026년 12월 순매출 계획만 91%로 조정한다. 매출 계획 원본에는 적용하지 않는다.
-function spNetPlanAdjustment(month,periods){
-  if(!periods.planMonths.includes(month)) return 1;
-  if(spYear===2026&&month===12) return 0.91;
-  return 1;
-}
 function getSPNetTotals(periods){
   const net=UPLOADED?.sales_plan?.__summary?.net;
   if(!net) return null;
@@ -10584,13 +10578,7 @@ function getSPNetTotals(periods){
     const pi=periods.planSourceIndex?.[m];
     if(pi!=null){
       const source=pick(net.plan?.[pi]);
-      if(source==null) return null;
-      const adjustment=spNetPlanAdjustment(m,periods);
-      if(adjustment===1) return source;
-      const daiso=getSPRows('ch').find(row=>String(row.name||'').trim()==='다이소');
-      const daisoNet=Number(daiso?.plan?.[pi])||0;
-      const otherChannelNet=Math.max(0,source-daisoNet);
-      return source-otherChannelNet*(1-adjustment);
+      return source;
     }
     return null;
   });
