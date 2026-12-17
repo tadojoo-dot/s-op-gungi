@@ -10567,13 +10567,10 @@ function spRawValue(row,m,periods){
   if(pi!=null) return Number(row.plan?.[pi])||0;
   return null;
 }
-// 순매출 배율 — 예전에는 '다이소 ×1.0 / 나머지 ×0.83' 하드코딩이었는데, 실제 할인율이 달마다
-// 8~18%로 움직여서 26/6처럼 할인이 깊은 달은 시트보다 4.7억까지 부풀었다.
-// 이제 시트의 '순매출(신제품제외)' 총액에 맞추되, 다이소 무할인 규칙은 그대로 지킨다:
-//   나머지 채널 배율 = (순매출 총계 − 다이소 매출) ÷ (매출 총계 − 다이소 매출)
-// 이러면 채널 합계가 시트 순매출과 정확히 일치하면서 채널별 성격도 유지된다.
-// 순매출 행이 없는 옛 파일은 null을 돌려주고 호출부가 기존 0.83으로 폴백한다(무회귀).
+// 다이소는 무할인이다. 그 외 채널은 계획에 83%를 적용한다.
+// 실적 배율은 SF 합계에서 다이소 금액을 뺀 뒤 계산한다.
 const SP_NET_FALLBACK=0.83;
+const SP_NET_PLAN_FACTOR=0.83;
 const SP_DEC_2026_NET_PLAN={'다이소':23,'직영몰':22,'쿠팡':6.3,'스/스':7};
 const SP_2027_DAISO_PLAN={1:25,2:24.5};
 function getSPNetTotals(periods){
@@ -10593,11 +10590,14 @@ function getSPNetTotals(periods){
 }
 function getSPChannelNetFactors(periods){
   const netTotals=getSPNetTotals(periods);
-  if(!netTotals) return periods.displayMonths.map(()=>null);
   const chRows=getSPRows('ch');
   const factors=[];
   periods.displayMonths.forEach((m,i)=>{
-    const net=netTotals[i];
+    if(periods.planMonths.includes(m)){
+      factors[i]=SP_NET_PLAN_FACTOR;
+      return;
+    }
+    const net=netTotals?.[i];
     if(net==null){factors[i]=null;return;}
     let gross=0,daiso=0;
     chRows.forEach(row=>{
@@ -10696,7 +10696,7 @@ function spDecemberPlan(row,periods){
     const source=spRawValue(channel,12,periods);
     const name=channel.name.trim();
     const fixedNet=SP_DEC_2026_NET_PLAN[name];
-    if(fixedNet!==undefined) return net?fixedNet:fixedNet/(name==='다이소'?1:0.83);
+    if(fixedNet!==undefined) return net?fixedNet:fixedNet/(name==='다이소'?1:SP_NET_PLAN_FACTOR);
     return net?source*(getSPChannelNetFactors(periods)[11]??SP_NET_FALLBACK):source;
   };
   const source=spRawValue(row,12,periods);
