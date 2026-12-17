@@ -484,19 +484,19 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .psi-tbl.monthly th.psi-sub.c{text-align:center;}
 .psi-tbl.monthly th.psi-sub.muted{color:#8189b8;font-weight:700;}
 .sp-overview-grid{display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr);gap:14px;align-items:start;}
-.sp-table-pane{height:460px;display:flex;flex-direction:column;min-width:0;scrollbar-gutter:stable;}
+.sp-table-pane{height:460px;display:flex;flex-direction:column;min-width:0;}
 #spTableUnit{flex:none;height:18px;text-align:right;font-size:10px;line-height:16px;font-weight:700;color:var(--muted);}
-#spTableWrap{flex:1;min-height:0;overflow:auto;}
-.sp-table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;min-width:980px;}
+#spTableWrap{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;}
+.sp-table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;min-width:0;}
 .sp-table th{font-size:13px;font-weight:900;}
 .sp-table td{font-size:12.5px;font-weight:700;}
 .sp-table th,.sp-table td{box-sizing:border-box;white-space:nowrap;}
-.sp-table col.sp-name-col{width:124px;}
-.sp-table col.sp-cum-col{width:88px;}
+.sp-table col.sp-name-col{width:100px;}
+.sp-table col.sp-cum-col{width:68px;}
 .sp-table th.sp-month-col{height:44px;}
 .sp-period-coverage{display:block;font-size:10px;font-weight:700;}
-.sp-compact-year .sp-table{min-width:980px;}
-.sp-compact-year .sp-table td{white-space:nowrap;overflow:hidden;}
+.sp-compact-year .sp-table{min-width:0;}
+.sp-compact-year .sp-table td{white-space:nowrap;}
 .sp-compact-year .sp-table.sp-period-size-1 td:not(:first-child){font-size:11px;}
 .sp-compact-year .sp-table.sp-period-size-3 td:not(:first-child){font-size:12px;}
 .sp-compact-year .sp-table.sp-period-size-6 td:not(:first-child){font-size:13px;}
@@ -10558,7 +10558,7 @@ function spRawValue(row,m,periods){
   const ai=periods.actualMonths.indexOf(m);
   if(ai>=0) return Number(row[periods.actualSource]?.[ai])||0;
   const pi=periods.planSourceIndex?.[m];
-  if(pi!=null) return (Number(row.plan?.[pi])||0)*spPlanAdjustment(m,periods);
+  if(pi!=null) return Number(row.plan?.[pi])||0;
   return null;
 }
 // 순매출 배율 — 예전에는 '다이소 ×1.0 / 나머지 ×0.83' 하드코딩이었는데, 실제 할인율이 달마다
@@ -10568,8 +10568,8 @@ function spRawValue(row,m,periods){
 // 이러면 채널 합계가 시트 순매출과 정확히 일치하면서 채널별 성격도 유지된다.
 // 순매출 행이 없는 옛 파일은 null을 돌려주고 호출부가 기존 0.83으로 폴백한다(무회귀).
 const SP_NET_FALLBACK=0.83;
-// 월별 표시 배율을 매출과 순매출 계획에 동일하게 적용한다.
-function spPlanAdjustment(month,periods){
+// 2026년 12월 순매출 계획만 91%로 조정한다. 매출 계획 원본에는 적용하지 않는다.
+function spNetPlanAdjustment(month,periods){
   if(!periods.planMonths.includes(month)) return 1;
   if(spYear===2026&&month===12) return 0.91;
   return 1;
@@ -10584,7 +10584,13 @@ function getSPNetTotals(periods){
     const pi=periods.planSourceIndex?.[m];
     if(pi!=null){
       const source=pick(net.plan?.[pi]);
-      return source==null?null:source*spPlanAdjustment(m,periods);
+      if(source==null) return null;
+      const adjustment=spNetPlanAdjustment(m,periods);
+      if(adjustment===1) return source;
+      const daiso=getSPRows('ch').find(row=>String(row.name||'').trim()==='다이소');
+      const daisoNet=Number(daiso?.plan?.[pi])||0;
+      const otherChannelNet=Math.max(0,source-daisoNet);
+      return source-otherChannelNet*(1-adjustment);
     }
     return null;
   });
@@ -10942,6 +10948,14 @@ function renderSP(){
   });
   h+='</table>';
   tbl.innerHTML = h;
+  const measure=document.createElement('canvas').getContext('2d');
+  if(measure) tbl.querySelectorAll('.sp-table td:not(:first-child)').forEach(cell=>{
+    const css=getComputedStyle(cell),pad=parseFloat(css.paddingLeft||0)+parseFloat(css.paddingRight||0);
+    let size=parseFloat(css.fontSize)||11;
+    const minSize=6.5,available=cell.clientWidth-pad-2,text=cell.textContent.trim();
+    while(size>minSize){measure.font=`${css.fontWeight} ${size}px ${css.fontFamily}`;if(measure.measureText(text).width<=available)break;size=Math.max(minSize,size-0.5);}
+    cell.style.fontSize=`${size}px`;
+  });
 }
 
 // ═══════════ PSI 위험품목 수평 바차트 ═══════════════════════════
