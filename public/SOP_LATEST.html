@@ -10575,6 +10575,7 @@ function spRawValue(row,m,periods){
 // 순매출 행이 없는 옛 파일은 null을 돌려주고 호출부가 기존 0.83으로 폴백한다(무회귀).
 const SP_NET_FALLBACK=0.83;
 const SP_DEC_2026_NET_PLAN={'다이소':23,'직영몰':22,'쿠팡':6.3,'스/스':7};
+const SP_2027_DAISO_PLAN={1:25,2:22};
 function getSPNetTotals(periods){
   const net=UPLOADED?.sales_plan?.__summary?.net;
   if(!net) return null;
@@ -10727,12 +10728,33 @@ function spDecemberPlan(row,periods){
   const parentSource=parent&&spRawValue(parent,12,periods);
   return parentSource?source/parentSource*channelPlan(parent):source;
 }
+function sp2027DaisoPlan(row,month,periods,baseValue){
+  const target=SP_2027_DAISO_PLAN[month];
+  if(spMode==='ch'&&(row.channelName||row.name)!=='다이소') return baseValue;
+  if(spMode==='ch'&&!row.channelName) return target;
+
+  const daiso=getSPRows('ch').find(channel=>channel.name==='다이소');
+  const groups=(daiso?.productGroups||[]).filter(group=>!group.isSummaryDifference);
+  const groupTotal=groups.reduce((sum,group)=>sum+spRawValue(group,month,periods),0);
+  if(!groupTotal) return baseValue;
+  if(spMode==='ch'){
+    return row.isSummaryDifference?0:target*spRawValue(row,month,periods)/groupTotal;
+  }
+  const brandPlan=groups.filter(group=>group.name===row.name)
+    .reduce((sum,group)=>sum+spRawValue(group,month,periods),0);
+  const delta=target-spRawValue(daiso,month,periods);
+  return baseValue+delta*brandPlan/groupTotal;
+}
 function spPointSeries(row,periods=getSPPeriods()){
   const current=periods.displayMonths.map((m,i)=>{
     const value=spRawValue(row,m,periods);
     if(value==null) return null;
     if(spYear===2026&&m===12&&periods.planMonths.includes(m)) return spDecemberPlan(row,periods);
-    return value*(spMetric==='net'?spNetFactor(row,i,periods):1);
+    const baseValue=value*(spMetric==='net'?spNetFactor(row,i,periods):1);
+    if(spYear===2027&&Object.hasOwn(SP_2027_DAISO_PLAN,m)&&periods.planMonths.includes(m)){
+      return sp2027DaisoPlan(row,m,periods,baseValue);
+    }
+    return baseValue;
   });
   const prev=periods.displayMonths.map((m,i)=>{
     const index=periods.priorMonths?.indexOf(m)??-1;
