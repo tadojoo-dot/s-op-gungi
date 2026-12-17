@@ -10572,7 +10572,7 @@ function spRawValue(row,m,periods){
 const SP_NET_FALLBACK=0.83;
 const SP_NET_PLAN_FACTOR=0.83;
 const SP_DEC_2026_NET_PLAN={'다이소':23,'직영몰':22,'쿠팡':6.3,'스/스':7};
-const SP_2027_DAISO_PLAN={1:25,2:24.5};
+const SP_2027_DAISO_PLAN={1:25,2:22};
 function getSPNetTotals(periods){
   const net=UPLOADED?.sales_plan?.__summary?.net;
   if(!net) return null;
