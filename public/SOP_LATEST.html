@@ -483,7 +483,7 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .psi-tbl.monthly th.psi-sub.r{text-align:right;}
 .psi-tbl.monthly th.psi-sub.c{text-align:center;}
 .psi-tbl.monthly th.psi-sub.muted{color:#8189b8;font-weight:700;}
-.sp-overview-grid{display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr);gap:14px;align-items:start;}
+.sp-overview-grid{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr);gap:14px;align-items:start;}
 .sp-table-pane{height:460px;display:flex;flex-direction:column;min-width:0;}
 #spTableUnit{flex:none;height:18px;text-align:right;font-size:10px;line-height:16px;font-weight:700;color:var(--muted);}
 #spTableWrap{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;}
@@ -4000,6 +4000,12 @@ function parseSalesPlanSummaryRows(rows,skuHeader){
     const ym=parseYearMonthCell(ymRow[c]);
     if(!ym) return 0;
     const key=`${ym.year}.${String(ym.month).padStart(2,'0')}`;
+    const targetSourceCols=[...new Set([...prevCols,...actualAll,...planCols])];
+    for(const sourceCol of targetSourceCols){
+      const sourceYm=parseYearMonthCell(ymRow[sourceCol]);
+      const sourceRaw=targetRow?.[sourceCol];
+      if(sourceYm?.year===ym.year&&sourceYm?.month===ym.month&&sourceRaw!==''&&sourceRaw!=null&&Number.isFinite(Number(sourceRaw))) return Number(sourceRaw);
+    }
     const fallback=Number(targetFallback[key]);
     if(Number.isFinite(fallback)){
       targetFallbackMonths.push(key);
@@ -10940,7 +10946,7 @@ function renderSP(){
   if(measure) tbl.querySelectorAll('.sp-table td:not(:first-child)').forEach(cell=>{
     const css=getComputedStyle(cell),pad=parseFloat(css.paddingLeft||0)+parseFloat(css.paddingRight||0);
     let size=parseFloat(css.fontSize)||11;
-    const minSize=6.5,available=cell.clientWidth-pad-2,text=cell.textContent.trim();
+    const minSize=9,available=cell.clientWidth-pad-2,text=cell.textContent.trim();
     while(size>minSize){measure.font=`${css.fontWeight} ${size}px ${css.fontFamily}`;if(measure.measureText(text).width<=available)break;size=Math.max(minSize,size-0.5);}
     cell.style.fontSize=`${size}px`;
   });
