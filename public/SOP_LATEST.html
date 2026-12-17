@@ -112,7 +112,8 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 /* filters inside dark sec-head */
 .sec-head select,.sec-head input{background:#fff;color:var(--text);border:1px solid rgba(255,255,255,.3);}
 .sp-head-controls{display:grid;grid-template-columns:auto auto auto 118px;align-items:center;gap:8px 12px;flex:0 0 auto;}
-.sp-head-controls #spPeriodNote{grid-column:1/-1;justify-self:start;margin-top:2px;}
+.sp-head-controls .sp-period-controls{grid-row:2;grid-column:1;}
+.sp-head-controls #spPeriodNote{grid-row:2;grid-column:2/-1;justify-self:start;margin-top:2px;}
 .sp-toggle-group{display:flex;gap:6px;flex:0 0 auto;}
 .sp-toggle-group.metric .sc-btn{width:78px;height:36px;padding:0 4px;font-size:10px;line-height:1.15;text-align:center;justify-content:center;white-space:normal;}
 .sp-toggle-group.metric .sc-btn.metric-yoy{border-color:#E3B341!important;color:#6d4a00!important;}
@@ -481,14 +482,15 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .psi-tbl.monthly th.psi-sub.c{text-align:center;}
 .psi-tbl.monthly th.psi-sub.muted{color:#8189b8;font-weight:700;}
 .sp-overview-grid{display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr);gap:14px;align-items:start;}
-.sp-table-pane{overflow-x:auto;min-width:0;}
+.sp-table-pane{height:460px;overflow:auto;min-width:0;scrollbar-gutter:stable;}
 .sp-table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;min-width:0;}
 .sp-table th{font-size:13px;font-weight:900;}
 .sp-table td{font-size:12.5px;font-weight:700;}
 .sp-table th,.sp-table td{box-sizing:border-box;white-space:nowrap;}
-.sp-table .sp-name-col{width:9%;}
-.sp-table .sp-month-col{width:7%;}
-.sp-table .sp-cum-col{width:7%;}
+.sp-table col.sp-name-col{width:60px;}
+.sp-table col.sp-cum-col{width:48px;}
+.sp-table th.sp-month-col{height:44px;}
+.sp-period-coverage{display:block;font-size:10px;font-weight:700;}
 .sp-compact-year .sp-table{min-width:660px;}
 .sp-compact-year .sp-table td{white-space:normal;overflow-wrap:anywhere;}
 .sp-compact-year .sp-table tbody td:not(:first-child),
@@ -1076,6 +1078,11 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
           <button class="sc-btn metric-yoy" id="spMetricCumYoyBtn" onclick="toggleSPMetric('cumYoy',this)">전년비(누계)</button>
         </div>
         <div class="sp-metric-note" id="spMetricNote">매출: 억원</div>
+        <div class="sp-toggle-group sp-period-controls" role="group" aria-label="판매계획 집계 기간">
+          <button type="button" class="sc-btn on" aria-pressed="true" onclick="toggleSPPeriod(1,this)">월별</button>
+          <button type="button" class="sc-btn" aria-pressed="false" onclick="toggleSPPeriod(3,this)">분기별</button>
+          <button type="button" class="sc-btn" aria-pressed="false" onclick="toggleSPPeriod(6,this)">반기별</button>
+        </div>
         <div style="font-size:11px;color:rgba(255,255,255,.75);font-weight:700;" id="spPeriodNote">단위: 억원 &nbsp;|&nbsp; 1~5월: 실적 &nbsp;/&nbsp; 6~10월: 계획</div>
       </div>
     </div>
@@ -10467,6 +10474,7 @@ const SP_CH = [
 let spMode = 'brand';
 let spMetric = 'amount';
 let spYear = 2026;
+let spPeriodSize = 1;
 let spChart = null;
 const spExpandedChannels=new Set();
 
@@ -10509,6 +10517,15 @@ function toggleSPMetric(metric, btn){
   spMetric = metric;
   document.querySelectorAll('#spMetricAmountBtn,#spMetricNetBtn,#spMetricYoyBtn,#spMetricCumYoyBtn').forEach(b=>b.classList.remove('on'));
   btn.classList.add('on');
+  renderSP();
+}
+function toggleSPPeriod(size, button){
+  spPeriodSize=size;
+  document.querySelectorAll('.sp-period-controls .sc-btn').forEach(btn=>{
+    const active=btn===button;
+    btn.classList.toggle('on',active);
+    btn.setAttribute('aria-pressed',String(active));
+  });
   renderSP();
 }
 function getSPRows(mode=spMode){
@@ -10678,42 +10695,36 @@ function spPointSeries(row,periods=getSPPeriods()){
     const value=index>=0?Number(row[periods.priorSource]?.[index])||0:0;
     return value*(spMetric==='net'?spNetFactor(row,i,periods):1);
   });
-  const cumulCurrent=current.reduce((s,v)=>s+(Number(v)||0),0);
-  const cumulPrev=prev.reduce((s,v,i)=>s+(current[i]==null?0:Number(v)||0),0);
-  if(spMetric==='amount'||spMetric==='net') return {current,prev,values:current,cumul:cumulCurrent};
-  let currCum=0,prevCum=0;
-  const values=current.map((v,i)=>{
-    if(v==null) return null;
-    if(spMetric==='cumYoy'){
-      currCum+=v; prevCum+=prev[i];
-      return prevCum>0?(currCum/prevCum-1)*100:null;
-    }
-    return prev[i]>0?(v/prev[i]-1)*100:null;
-  });
-  const cumul=cumulPrev>0?(cumulCurrent/cumulPrev-1)*100:null;
-  return {current,prev,values,cumul};
+  return {current,prev};
 }
-function spMetricTotalValues(rows,periods=getSPPeriods()){
-  const totalCurrent=periods.displayMonths.map(m=>periods.actualMonths.includes(m)||periods.planMonths.includes(m)?0:null);
-  const totalPrev=Array(totalCurrent.length).fill(0);
+function spMonthlyTotals(rows,periods){
+  const current=periods.displayMonths.map(m=>periods.actualMonths.includes(m)||periods.planMonths.includes(m)?0:null);
+  const prev=Array(current.length).fill(0);
   rows.forEach(row=>{
-    const s=spPointSeries({...row},periods);
-    s.current.forEach((v,i)=>{if(v!=null) totalCurrent[i]+=Number(v)||0;});
-    s.prev.forEach((v,i)=>totalPrev[i]+=v);
+    const series=spPointSeries(row,periods);
+    series.current.forEach((v,i)=>{if(v!=null) current[i]+=v;});
+    series.prev.forEach((v,i)=>prev[i]+=v);
   });
-  const cumulCurrent=totalCurrent.reduce((s,v)=>s+(Number(v)||0),0);
-  const cumulPrev=totalPrev.reduce((s,v,i)=>s+(totalCurrent[i]==null?0:Number(v)||0),0);
-  if(spMetric==='amount'||spMetric==='net') return {values:totalCurrent,cumul:cumulCurrent};
-  let currCum=0,prevCum=0;
-  const values=totalCurrent.map((v,i)=>{
-    if(v==null) return null;
-    if(spMetric==='cumYoy'){
-      currCum+=v; prevCum+=totalPrev[i];
-      return prevCum>0?(currCum/prevCum-1)*100:null;
-    }
-    return totalPrev[i]>0?(v/totalPrev[i]-1)*100:null;
+  return {current,prev};
+}
+function sumSPMonths(values,indices){
+  const available=indices.map(i=>values[i]).filter(value=>value!=null);
+  return available.length?available.reduce((sum,value)=>sum+value,0):null;
+}
+function spSeriesForColumns(series,columns){
+  const current=columns.map(({indices})=>sumSPMonths(series.current,indices));
+  const previous=columns.map(({indices})=>sumSPMonths(series.prev,indices.filter(i=>series.current[i]!=null))||0);
+  const amounts=spMetric==='amount'||spMetric==='net';
+  const yoy=(amount,base)=>base>0?(amount/base-1)*100:null;
+  let currentSum=0,previousSum=0;
+  const values=current.map((amount,i)=>{
+    if(amount==null) return null;
+    currentSum+=amount;
+    previousSum+=previous[i];
+    if(amounts) return amount;
+    return spMetric==='cumYoy'?yoy(currentSum,previousSum):yoy(amount,previous[i]);
   });
-  return {values,cumul:cumulPrev>0?(cumulCurrent/cumulPrev-1)*100:null};
+  return {values,cumul:amounts?currentSum:yoy(currentSum,previousSum)};
 }
 function spTargetSeries(periods=getSPPeriods()){
   const annual=UPLOADED?.sales_plan?.__summary?.annualTargets?.[spYear];
@@ -10737,10 +10748,10 @@ function spGoalRateClass(v){
   if(v==null||!Number.isFinite(v)) return '';
   return v>=100?'sp-rate-pos':'sp-rate-neg';
 }
-function spGoalRowsHtml(totalSeries,targetSeries,periods){
+function spGoalRowsHtml(monthlyTotals,targetSeries,periods,columns){
   const targetValues=targetSeries.values;
   if(!(spMetric==='amount'||spMetric==='net')){
-    const emptyCells=periods.displayMonths.map(()=>`<td style="padding:5px 4px;text-align:right;">-</td>`).join('');
+    const emptyCells=columns.map(()=>`<td style="padding:5px 4px;text-align:right;">-</td>`).join('');
     return `
       <tr class="sp-summary-row sp-goal-row"><td style="padding:5px 8px;">사업계획 목표</td>${emptyCells}<td style="padding:5px 4px;text-align:right;">-</td></tr>
       <tr class="sp-summary-row sp-goal-rate-row"><td style="padding:5px 8px;">달성률</td>${emptyCells}<td style="padding:5px 4px;text-align:right;">-</td></tr>
@@ -10749,31 +10760,30 @@ function spGoalRowsHtml(totalSeries,targetSeries,periods){
   const planOnly=!periods.actualMonths.length&&periods.planMonths.length>0;
   const rateLabel=planOnly?'계획/목표':'달성률';
   let actualCum=0,targetCum=0;
-  const monthlyRates=totalSeries.values.map((v,i)=>{
-    const target=Number(targetValues[i])||0;
-    return v!=null&&target>0?v/target*100:null;
-  });
-  const cumulRates=totalSeries.values.map((v,i)=>{
-    if(monthlyRates[i]==null) return null;
-    actualCum+=v;
-    targetCum+=targetValues[i];
-    return actualCum/targetCum*100;
+  const rates=columns.map(({indices})=>{
+    const matched=indices.filter(i=>monthlyTotals.current[i]!=null&&targetValues[i]>0);
+    if(!matched.length) return {rate:null,cumulative:null};
+    const actual=sumSPMonths(monthlyTotals.current,matched);
+    const target=sumSPMonths(targetValues,matched);
+    actualCum+=actual;
+    targetCum+=target;
+    return {rate:actual/target*100,cumulative:actualCum/targetCum*100};
   });
   const cumulRate=targetCum>0?actualCum/targetCum*100:null;
   return `
     <tr class="sp-summary-row sp-goal-row">
       <td style="padding:5px 8px;">사업계획 목표</td>
-      ${targetValues.map(v=>`<td style="padding:5px 4px;text-align:right;">${fmtSPMetric(v)}</td>`).join('')}
+      ${columns.map(({indices})=>`<td style="padding:5px 4px;text-align:right;">${fmtSPMetric(sumSPMonths(targetValues,indices))}</td>`).join('')}
       <td style="padding:5px 4px;text-align:right;">${fmtSPMetric(targetSeries.cumul)}</td>
     </tr>
     <tr class="sp-summary-row sp-goal-rate-row">
       <td style="padding:5px 8px;">${rateLabel}</td>
-      ${monthlyRates.map(v=>`<td class="${spGoalRateClass(v)}" style="padding:5px 4px;text-align:right;">${fmtSPGoalRate(v)}</td>`).join('')}
+      ${rates.map(({rate})=>`<td class="${spGoalRateClass(rate)}" style="padding:5px 4px;text-align:right;">${fmtSPGoalRate(rate)}</td>`).join('')}
       <td class="${spGoalRateClass(cumulRate)}" style="padding:5px 4px;text-align:right;" title="판매 금액과 목표가 모두 있는 월의 합계 기준">${fmtSPGoalRate(cumulRate)}</td>
     </tr>
     <tr class="sp-summary-row sp-goal-rate-row">
       <td style="padding:5px 8px;">누계 ${rateLabel}</td>
-      ${cumulRates.map(v=>`<td class="${spGoalRateClass(v)}" style="padding:5px 4px;text-align:right;">${fmtSPGoalRate(v)}</td>`).join('')}
+      ${rates.map(({cumulative})=>`<td class="${spGoalRateClass(cumulative)}" style="padding:5px 4px;text-align:right;">${fmtSPGoalRate(cumulative)}</td>`).join('')}
       <td class="${spGoalRateClass(cumulRate)}" style="padding:5px 4px;text-align:right;" title="판매 금액과 목표가 모두 있는 월의 합계 기준">${fmtSPGoalRate(cumulRate)}</td>
     </tr>`;
 }
@@ -10786,10 +10796,25 @@ function spMetricClass(v){
   return v>0?'sp-rate-pos':v<0?'sp-rate-neg':'sp-rate-zero';
 }
 
-function spTableMonthGroups(periods){
+function spPeriodColumns(periods){
+  const columns=[];
+  for(let start=0;start<periods.displayMonths.length;start+=spPeriodSize){
+    const months=periods.displayMonths.slice(start,start+spPeriodSize);
+    const indices=months.map((_,index)=>start+index);
+    const actual=months.some(m=>periods.actualMonths.includes(m));
+    const plan=months.some(m=>periods.planMonths.includes(m));
+    const available=months.filter(m=>periods.actualMonths.includes(m)||periods.planMonths.includes(m));
+    const kind=actual?(plan?'실적+계획':'실 적'):(plan?'계 획':'참 고');
+    const label=spPeriodSize===1?`${months[0]}월${plan?'(P)':''}`
+      :spPeriodSize===3?`${columns.length+1}분기`:columns.length===0?'상반기':'하반기';
+    const coverage=available.length>0&&available.length<months.length?`${available.join('·')}월만 반영`:'';
+    columns.push({indices,actual,plan,kind,label,coverage});
+  }
+  return columns;
+}
+function spTableColumnGroups(columns){
   const groups=[];
-  periods.displayMonths.forEach(month=>{
-    const kind=periods.actualMonths.includes(month)?'실 적':periods.planMonths.includes(month)?'계 획':'참 고';
+  columns.forEach(({kind})=>{
     const last=groups.at(-1);
     if(last?.kind===kind) last.span++;
     else groups.push({kind,span:1});
@@ -10801,10 +10826,10 @@ function renderSP(){
   document.getElementById('spOverviewGrid')?.classList.toggle('sp-compact-year',spYear!==2025);
   const rows = getSPRows();
   const periods=getSPPeriods();
-  const labels = periods.displayMonths.map(m=>periods.planMonths.includes(m)?`${m}월(P)`:`${m}월`);
+  const columns=spPeriodColumns(periods);
   const metricNote=document.getElementById('spMetricNote');
   if(metricNote){
-    metricNote.textContent=spMetric==='amount'?'매출: 억원':spMetric==='net'?'순매출: 억원':spMetric==='yoy'?'전년 동월 대비':'1월부터 누계 기준 전년비';
+    metricNote.textContent=spMetric==='amount'?'매출: 억원':spMetric==='net'?'순매출: 억원':spMetric==='yoy'?(spPeriodSize===1?'전년 동월 대비':'전년 동기간 대비'):'1월부터 누계 기준 전년비';
   }
   const periodNote=document.getElementById('spPeriodNote');
   if(periodNote){
@@ -10822,15 +10847,15 @@ function renderSP(){
   }
 
   // 합계 행 계산
-  const totalSeries=spMetricTotalValues(rows,periods);
+  const monthlyTotals=spMonthlyTotals(rows,periods);
+  const totalSeries=spSeriesForColumns(monthlyTotals,columns);
   const totalValues=totalSeries.values;
   const targetSeries=spTargetSeries(periods);
 
   const datasets = rows.map((r,ri)=>{
-    const series=spPointSeries(r,periods);
-    const values=series.values;
-    const actData = values.map((v,i)=>periods.actualMonths.includes(periods.displayMonths[i])?v:null);
-    const planData= values.map((v,i)=>periods.planMonths.includes(periods.displayMonths[i])?v:null);
+    const {values}=spSeriesForColumns(spPointSeries(r,periods),columns);
+    const actData=values.map((v,i)=>columns[i].actual&&!columns[i].plan?v:null);
+    const planData=values.map((v,i)=>columns[i].plan?v:null);
     const col = BRAND_COLORS[ri%BRAND_COLORS.length];
     return [
       {label:r.name+' 실적', data:actData, borderColor:col, backgroundColor:col,
@@ -10847,7 +10872,7 @@ function renderSP(){
   spChart = new Chart(canvas,{
     type:'line',
     plugins:[ChartDataLabels],
-    data:{labels:labels.map((m,i)=>[m,spTotalLabels[i]]), datasets},
+    data:{labels:columns.map(({label,coverage},i)=>[label,coverage,spTotalLabels[i]].filter(Boolean)), datasets},
     options:{
       responsive:true, maintainAspectRatio:false,
       plugins:{
@@ -10855,11 +10880,14 @@ function renderSP(){
           position:'right',
           labels:{
             font:{size:10}, boxWidth:10, padding:6,
-            filter:(item)=>item.datasetIndex%2===(periods.actualMonths.length?0:1)
+            filter:(item)=>item.datasetIndex%2===(columns.some(c=>c.actual&&!c.plan)?0:1)
           }
         },
         tooltip:{mode:'index',intersect:false,
-          callbacks:{label:c=>`${c.dataset.label}: ${(spMetric==='amount'||spMetric==='net')?fmtAmt(c.parsed.y):fmtSPMetric(c.parsed.y)}`}},
+          callbacks:{label:c=>{
+            const name=columns[c.dataIndex].kind==='실적+계획'?c.dataset.label.replace(/ 계획$/,' 실적+계획'):c.dataset.label;
+            return `${name}: ${(spMetric==='amount'||spMetric==='net')?fmtAmt(c.parsed.y):fmtSPMetric(c.parsed.y)}`;
+          }}},
         datalabels:{display:false}
       },
       scales:{
@@ -10877,35 +10905,34 @@ function renderSP(){
   let h=`<table class="sp-table">
     <colgroup>
       <col class="sp-name-col">
-      ${periods.displayMonths.map(()=>'<col class="sp-month-col">').join('')}
+      ${columns.map(()=>'<col class="sp-month-col">').join('')}
       <col class="sp-cum-col">
     </colgroup>
     <thead>
       <tr>
         <th rowspan="2" class="sp-name-col" style="background:var(--navy);color:#fff;padding:7px 8px;font-weight:700;text-align:center;">구분</th>
-        ${spTableMonthGroups(periods).map(({kind,span})=>{
+        ${spTableColumnGroups(columns).map(({kind,span})=>{
           const bg=kind==='실 적'?'var(--terra)':kind==='계 획'?'var(--navy)':'#1d3570';
           return `<th colspan="${span}" style="background:${bg};color:#fff;padding:7px 8px;font-weight:700;text-align:center;">${kind}</th>`;
         }).join('')}
         <th rowspan="2" class="sp-cum-col" style="background:#24305f;color:#fff;padding:7px 8px;font-weight:700;text-align:center;">누계</th>
       </tr>
       <tr>
-        ${periods.displayMonths.map(m=>{
-          const bg=periods.actualMonths.includes(m)?'#d45a35':periods.planMonths.includes(m)?'#2d3a9a':'#59627e';
-          const label=periods.planMonths.includes(m)?`${m}월(P)`:`${m}월`;
-          return `<th class="sp-month-col" style="background:${bg};color:#fff;padding:7px 4px;text-align:center;">${label}</th>`;
+        ${columns.map(({actual,plan,label,coverage})=>{
+          const bg=plan?'#2d3a9a':actual?'#d45a35':'#59627e';
+          return `<th class="sp-month-col" style="background:${bg};color:#fff;padding:7px 4px;text-align:center;">${label}${coverage?`<span class="sp-period-coverage">${coverage}</span>`:''}</th>`;
         }).join('')}
       </tr>
       <tr class="sp-summary-row sp-total-row">
         <td>합 계</td>
-        ${totalValues.map((v,i)=>`<td class="${spMetricClass(v)}" style="text-align:right;${periods.planMonths.includes(periods.displayMonths[i])?'color:var(--muted);':''}">${fmtSPMetric(v)}</td>`).join('')}
+        ${totalValues.map((v,i)=>`<td class="${spMetricClass(v)}" style="text-align:right;${columns[i].plan?'color:var(--muted);':''}">${fmtSPMetric(v)}</td>`).join('')}
         <td class="${spMetricClass(totalSeries.cumul)}" style="text-align:right;">${fmtSPMetric(totalSeries.cumul)}</td>
       </tr>
-      ${spGoalRowsHtml(totalSeries,targetSeries,periods)}
+      ${spGoalRowsHtml(monthlyTotals,targetSeries,periods,columns)}
     </thead>`;
   const cellsFor=row=>{
-    const series=spPointSeries(row,periods);
-    return series.values.map((v,i)=>`<td class="${spMetricClass(v)}" style="padding:5px 4px;text-align:right;${periods.planMonths.includes(periods.displayMonths[i])?'color:var(--muted);':''}">${fmtSPMetric(v)}</td>`).join('')
+    const series=spSeriesForColumns(spPointSeries(row,periods),columns);
+    return series.values.map((v,i)=>`<td class="${spMetricClass(v)}" style="padding:5px 4px;text-align:right;${columns[i].plan?'color:var(--muted);':''}">${fmtSPMetric(v)}</td>`).join('')
       +`<td class="${spMetricClass(series.cumul)}" style="padding:5px 4px;text-align:right;font-weight:900;background:#f5f7ff;">${fmtSPMetric(series.cumul)}</td>`;
   };
   rows.forEach((row,index)=>{
