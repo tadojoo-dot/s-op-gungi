@@ -147,6 +147,19 @@ export function findPriceOverrideExcel(dir = ROOT) {
   return listExcels(dir).find(f => OVERRIDE_RE.test(f.name) && !/생산\s*완료\s*계획/.test(f.name)) || null;
 }
 
+export function resolveItemStatusPath(args, reportPath, dir = ROOT) {
+  const flag = args.find(arg => arg === '--item-status' || arg.startsWith('--item-status='));
+  if (flag) {
+    const filename = flag === '--item-status' ? '' : flag.slice('--item-status='.length);
+    const resolved = filename && path.resolve(dir, filename);
+    if (!resolved || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+      throw new Error('품목단순화 파일을 찾을 수 없습니다. --item-status=파일경로를 확인하세요.');
+    }
+    return resolved;
+  }
+  return listExcels(dir).find(file => /품목\s*단순화/.test(file.name) && file.path !== reportPath)?.path ?? null;
+}
+
 // 파일명에서 기준월을 뽑는다: "26년 8월 건기식 Aging 리포트 260813 v1.4.xlsx" → 2608
 function agingMonthKey(name) {
   const m = String(name).match(/(\d{2})\s*년[\s_]*(\d{1,2})\s*월/);

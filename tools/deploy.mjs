@@ -22,6 +22,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   ROOT, LIVE_BASE, readPassword, readLocalEnv, readCloudflareAuth, findLatestExcel, findStdCostExcel, findPriceOverrideExcel,
+  resolveItemStatusPath,
   findPrevAgingExcels, readPrevMonths, readLivePkgSnapshot, readSalesPlanTarget, agingYearMonth, parseExcel, publishParsed, summarize,
   readRepoRiskHistory, writeRepoRiskHistory, readLiveRiskHistory, mergeRiskHistories, readPrevRiskSnapshots,
   RISK_HISTORY_FILE
@@ -286,12 +287,7 @@ if (!codeOnly) {
   const prevPaths = prevFile
     ? [path.resolve(ROOT, prevFile)]
     : findPrevAgingExcels(found.path).map(f => f.path);
-  const itemStatusFile = args.find(a => a.startsWith('--item-status='))?.slice('--item-status='.length);
-  const itemStatusPath = itemStatusFile ? path.resolve(ROOT, itemStatusFile) : null;
-  if (has('--item-status=') || (itemStatusPath && !fs.existsSync(itemStatusPath))) {
-    console.error('      품목단순화 파일을 찾을 수 없습니다. --item-status=파일경로를 확인하세요.');
-    process.exit(1);
-  }
+  const itemStatusPath = resolveItemStatusPath(args, found.path);
   if (itemStatusPath) say(`품목단순화: ${path.relative(ROOT, itemStatusPath)}`);
   const currentYearMonth = agingYearMonth(path.basename(found.path));
   let livePkgSnapshot = null;

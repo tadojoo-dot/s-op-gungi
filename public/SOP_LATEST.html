@@ -519,6 +519,7 @@ body{font-family:'Pretendard Variable','Apple SD Gothic Neo','맑은 고딕',san
 .sp-sim{margin-top:14px;border:1px solid var(--border);border-radius:8px;background:#fff;padding:12px 14px;}
 .sp-sim-title{font-size:14px;font-weight:900;color:var(--navy);margin-bottom:8px;}
 .sp-sim-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+.sp-sim-row[hidden]{display:none;}
 .sp-sim-row select,.sp-sim-row input{height:32px;border:1px solid var(--border);border-radius:6px;padding:0 10px;font-size:12px;background:#fff;}
 .sp-sim-result{margin-top:10px;border:1px solid var(--border);border-radius:8px;overflow:hidden;display:none;}
 .goal-hero{background:#fff;border-radius:10px;border:1px solid var(--border);padding:18px 22px;margin-bottom:16px;box-shadow:0 2px 8px rgba(0,0,0,.06);}
@@ -1116,6 +1117,10 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
           <button class="sc-btn on" onclick="runSim()">PSI 영향 확인</button>
         </div>
         <div style="font-size:10.5px;color:var(--muted);margin-top:6px;">판정 기준: 채널 또는 브랜드 대상 SKU에 판매 증감을 배분합니다. 위험 = 90일 미만, 정상 = 90일 이상(2단계)이며 음수 입력은 출고 감소로 재고가 증가합니다.</div>
+        <div id="simSearchBar" class="sp-sim-row no-print" hidden style="margin-top:10px;">
+          <input type="search" id="simSkuSearch" placeholder="품목명 또는 자재코드" aria-label="판매 시뮬레이션 결과 품목 검색" aria-controls="simResultRows">
+          <span id="simSkuCount" role="status"></span>
+        </div>
         <div id="simResult" class="sp-sim-result"></div>
       </div>
     </div>
@@ -1125,7 +1130,10 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
   <div class="sec-card">
     <div class="sec-head">
       <div class="sec-tw"><div class="sec-bar"></div><div class="sec-title">PSI 시뮬레이션</div></div>
-      <div id="psiSkuHeaderCount" style="font-size:10px;color:rgba(255,255,255,.6);">전 품목 기준 / 안전재고 90일</div>
+      <div class="frow" style="margin:0;gap:8px;">
+        <button type="button" class="sc-btn no-print" onclick="document.getElementById('fpq').focus()">품목 검색</button>
+        <div id="psiSkuHeaderCount" style="font-size:10px;color:rgba(255,255,255,.6);">전 품목 기준 / 안전재고 90일</div>
+      </div>
     </div>
     <div class="sec-body">
       <div class="alert r" style="margin-bottom:14px;" id="psiAlertText">⚠ PSI는 당월부터 5개월 시계열로 봅니다. 기초재고(전체재고 − 6개월미만 재고 − 보류재고) + 입고계획 − 판매계획 = 기말재고, 재고일수 90일 미만은 빨간 신호로 표시합니다.</div>
@@ -1217,7 +1225,7 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
           <option value="">전체</option>
           <option value="1">당월 기초재고 100개 미만 제외</option>
         </select>
-        <input type="text" id="fpq" placeholder="자재코드/품목명 검색" oninput="schedulePsiTableRender()" style="height:28px;border:1px solid var(--border);border-radius:5px;padding:0 8px;font-size:11px;width:150px;">
+        <input type="search" id="fpq" placeholder="자재코드/품목명 검색" aria-label="PSI 전 품목 현황 품목 검색" aria-controls="psiWrap" oninput="schedulePsiTableRender()" style="height:28px;border:1px solid var(--border);border-radius:5px;padding:0 8px;font-size:11px;width:180px;scroll-margin-top:110px;">
         <button onclick="resetPsiBuyOverrides()" title="직접 수정한 입고 조정값을 모두 원본 입고계획으로 되돌립니다" style="height:28px;border:1px solid #d6a545;background:#fff8e8;color:#8a5c00;border-radius:5px;padding:0 10px;font-size:11px;font-weight:700;cursor:pointer;">입고 조정 초기화</button>
       </div>
     </div>
@@ -8555,8 +8563,13 @@ const PSI_FILTERS=[
 function readPsiFilters(){
   const v={};
   PSI_FILTERS.forEach(f=>{v[f.key]=document.getElementById(f.el)?.value||'';});
-  v.fq=String(v.fq||'').toLowerCase();
+  v.fq=v.fq.trim().toLowerCase();
   return v;
+}
+function psiSkuMatches(d,query){
+  return !query||[d.mat,d.name,...(d._plantCodes||d.componentCodes||[])].some(value=>
+    String(value??'').toLowerCase().includes(query)
+  );
 }
 // 현재 화면에서 값이 걸려 있는(=무언가를 거르고 있는) 필터만 추린다
 function activePsiFilters(v){return PSI_FILTERS.filter(f=>String(v[f.key]||'')!==f.off);}
@@ -8600,7 +8613,7 @@ function psiSigMatches(d,want,moSel){
 }
 function applyPsiFilters(v){
   const viewData=psiViewRows(v);
-  const fq=String(v.fq||'').toLowerCase();
+  const fq=String(v.fq||'').trim().toLowerCase();
   return (viewData||[]).filter(d=>{
     const pkgMatch=!v.fpkg||
       (v.fpkg==='건기식' ? d.pkg!=='구강' : d.pkg==='구강');
@@ -8619,7 +8632,7 @@ function applyPsiFilters(v){
     (v.favg3!=='positive'||Number(d.avg3)>0)&&
     (v.favg3!=='zero'||Number(d.avg3)<=0)&&
     (v.fMinInv!=='1'||Number(d.inv)>=100)&&
-    (!fq||String(d.mat||'').toLowerCase().includes(fq)||d.name.toLowerCase().includes(fq))
+    psiSkuMatches(d,fq)
     );
   });
 }
@@ -8833,6 +8846,10 @@ function runSim(){
   const scopeLabel=scope==='brand'?'브랜드':'채널';
   const targetLabel=target||(scope==='brand'?'전체 브랜드':'전체 채널');
   const sr=document.getElementById('simResult');
+  const searchBar=document.getElementById('simSearchBar');
+  const search=document.getElementById('simSkuSearch');
+  searchBar.hidden=!targets.length;
+  search.oninput=null;
   if(!targets.length){
     sr.innerHTML=`<div style="padding:14px;background:var(--red-lt);color:var(--red);font-size:13px;font-weight:900;">
       ${scopeLabel} · ${targetLabel}에 매칭되는 PSI SKU가 없습니다. 품목명과 품목군 매핑을 확인해 주세요.</div>`;
@@ -8866,15 +8883,9 @@ function runSim(){
     return {...d,share,requiredQty,planShare,allocatedAmt,currEnd,currDays,newEnd,newDays,risk};
   }).sort((a,b)=>(a.newDays??99999)-(b.newDays??99999));
 
-  const shortage=results.filter(r=>r.risk==='short');
-  const normal=results.filter(r=>r.risk==='normal');
-  const nodata=results.filter(r=>r.risk==='nodata');
   const totalRequiredQty=results.reduce((sum,r)=>sum+Math.abs(r.share||0),0);
 
-  let html=`<div style="padding:12px 14px;background:#1D2783;color:#fff;font-size:14px;font-weight:900;">
-    📊 시뮬레이션 결과 — ${scopeLabel} · ${targetLabel} / ${Math.abs(amt)}억 ${simMode} 시 (판매 조정 필요수량 합계 ${totalRequiredQty.toLocaleString()}, ${targets.length}개 SKU)</div>`;
-
-  const renderRiskTable=(title,rows,bg,color,riskType)=>{
+  const renderRiskTable=(title,rows,bg,color,riskType,limit)=>{
     let block=`<div style="padding:12px;background:${bg};border-bottom:2px solid var(--border);overflow-x:auto;">
       <div style="font-size:13px;font-weight:900;color:${color};margin-bottom:8px;">${title} (${rows.length}개 SKU)</div>
       <table style="width:100%;min-width:1080px;border-collapse:collapse;font-size:11px;table-layout:fixed;">
@@ -8885,16 +8896,16 @@ function runSim(){
           <th style="width:8%;text-align:right;padding:5px;">현재일수</th><th style="width:8%;text-align:right;padding:5px;">예상일수</th>
           <th style="width:10%;text-align:right;padding:5px;">판정</th>
         </tr></thead><tbody>`;
-    rows.slice(0,20).forEach(r=>{
-      const decision=riskType==='short'?`${Math.max(0,90-(r.newDays??0))}일 부족`:'정상';
+    rows.slice(0,limit).forEach(r=>{
+      const decision=riskType==='nodata'?'미산출':riskType==='short'?`${Math.max(0,90-(r.newDays??0))}일 부족`:'정상';
       const qtyPrefix=amt>=0?'+':'-';
       block+=`<tr style="border-bottom:1px solid rgba(0,0,0,.07);">
-        <td style="padding:6px 5px;font-weight:800;color:var(--muted);">${r.mat||'—'}</td>
-        <td style="padding:6px 5px;font-weight:800;">${r.name}</td>
+        <td style="padding:6px 5px;font-weight:800;color:var(--muted);">${htmlSafe(r.mat||'—')}</td>
+        <td style="padding:6px 5px;font-weight:800;">${htmlSafe(r.name)}</td>
         <td style="padding:6px 5px;text-align:right;">${(r.planShare*100).toFixed(1)}%</td>
         <td style="padding:6px 5px;text-align:right;">${(r.allocatedAmt/1e8).toFixed(2)}억</td>
         <td style="padding:6px 5px;text-align:right;">${Math.round(r.unitPrice).toLocaleString()}원<br><span style="font-size:9px;color:var(--muted);">${r.unitSource}</span></td>
-        <td style="padding:6px 5px;text-align:right;font-weight:900;">${qtyPrefix}${Math.abs(r.share).toLocaleString()}</td>
+        <td style="padding:6px 5px;text-align:right;font-weight:900;">${r.requiredQty==null?'—':qtyPrefix+Math.abs(r.share).toLocaleString()}</td>
         <td style="padding:6px 5px;text-align:right;">${r.currDays==null?'—':Math.round(r.currDays)+'일'}</td>
         <td style="padding:6px 5px;text-align:right;font-weight:900;color:${color};">${r.newDays==null?'—':r.newDays+'일'}</td>
         <td style="padding:6px 5px;text-align:right;font-weight:900;color:${color};">${decision}</td>
@@ -8903,17 +8914,36 @@ function runSim(){
     return block+`</tbody></table></div>`;
   };
 
-  html+=renderRiskTable('재고부족 Risk · 90일 미만',shortage,'var(--red-lt)','var(--red)','short');
-  html+=renderRiskTable('정상 · 90일 이상',normal,'#eaf2e8','var(--green)','normal');
-
-  if(nodata.length){
-    html+=`<div style="padding:8px 12px;background:#f7f8fa;color:var(--muted);font-size:11px;border-top:1px solid var(--border);">
-      미산출 ${nodata.length}개 SKU: 계획매출·단가 또는 3평판이 없어 증감금액 배분 및 Risk 판정에서 제외했습니다.</div>`;
-  }
-  html+=`<div style="padding:8px 12px;background:#fff;color:var(--muted);font-size:10.5px;border-top:1px solid var(--border);">
+  sr.innerHTML=`<div style="padding:12px 14px;background:#1D2783;color:#fff;font-size:14px;font-weight:900;">
+    📊 시뮬레이션 결과 — ${scopeLabel} · ${targetLabel} / ${Math.abs(amt)}억 ${simMode} 시 (판매 조정 필요수량 합계 ${totalRequiredQty.toLocaleString()}, ${targets.length}개 SKU)</div>
+    <div id="simResultRows"></div>
+    <div style="padding:8px 12px;background:#fff;color:var(--muted);font-size:10.5px;border-top:1px solid var(--border);">
     ※ 판매 조정 필요수량 = SKU별 배분금액 ÷ 적용단가. SKU별 배분금액 = 총 증감금액 × 계획매출 비중. 적용단가는 PSI 계획 관리매출액 ÷ 계획수량을 우선 사용하고, 없으면 당월실적 단가를 사용합니다.</div>`;
 
-  sr.innerHTML=html; sr.style.display='block';
+  const resultRows=document.getElementById('simResultRows');
+  const count=document.getElementById('simSkuCount');
+  search.oninput=()=>{
+    const query=search.value.trim().toLowerCase();
+    const matches=results.filter(row=>psiSkuMatches(row,query));
+    count.textContent=query?`검색 결과 ${matches.length.toLocaleString()}개`:'';
+    if(!matches.length){
+      resultRows.innerHTML='<div style="padding:12px;">검색어와 일치하는 품목이 없습니다.</div>';
+      return;
+    }
+    const limit=query?matches.length:20;
+    const groups=[
+      ['short','재고부족 Risk · 90일 미만','var(--red-lt)','var(--red)'],
+      ['normal','정상 · 90일 이상','#eaf2e8','var(--green)'],
+      ['nodata','미산출','#f7f8fa','var(--muted)']
+    ];
+    resultRows.innerHTML=groups.map(([risk,title,bg,color])=>{
+      const rows=matches.filter(row=>row.risk===risk);
+      if(risk==='nodata'&&!query) return rows.length?`<div style="padding:8px 12px;background:#f7f8fa;color:var(--muted);font-size:11px;">미산출 ${rows.length}개 SKU: 계획매출·단가 또는 3평판이 없어 증감금액 배분 및 Risk 판정에서 제외했습니다.</div>`:'';
+      return rows.length||!query?renderRiskTable(title,rows,bg,color,risk,limit):'';
+    }).join('');
+  };
+  search.oninput();
+  sr.style.display='block';
 }
 
 // ═══════════ 적중율 ════════════════════════════════════════

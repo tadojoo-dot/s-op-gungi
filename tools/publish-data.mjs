@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // 데이터만 반영하는 얇은 CLI. 보통은 `npm run deploy` 를 쓰면 된다.
-//   ADMIN_PASSWORD=xxx node tools/publish-data.mjs <파일.xlsx|파일.xlsm> [--base URL] [--dry-run]
+//   ADMIN_PASSWORD=xxx node tools/publish-data.mjs <파일.xlsx|파일.xlsm> [--item-status=파일.xlsx] [--base URL] [--dry-run]
 import fs from 'fs';
 import path from 'path';
-import { ROOT, LIVE_BASE, readPassword, findLatestExcel, parseExcel, publishParsed, summarize } from './lib/publish.mjs';
+import {
+  ROOT, LIVE_BASE, readPassword, findLatestExcel, findPrevAgingExcel, agingYearMonth,
+  readPrevMonths, resolveItemStatusPath, parseExcel, publishParsed, summarize
+} from './lib/publish.mjs';
 
 const args = process.argv.slice(2);
 const i = args.indexOf('--base');
 const base = String(i >= 0 ? args[i + 1] : LIVE_BASE).replace(/\/$/, '');
 const dryRun = args.includes('--dry-run');
-const explicit = args.find(a => /\.(?:xlsx?|xlsm)$/i.test(a));
+const explicit = args.find(a => !a.startsWith('--') && /\.(?:xlsx?|xlsm)$/i.test(a));
 const target = explicit ? path.resolve(ROOT, explicit) : findLatestExcel()?.path;
 
 if (!target || !fs.existsSync(target)) {
@@ -19,7 +22,13 @@ if (!target || !fs.existsSync(target)) {
 }
 
 console.log(`파싱: ${path.relative(ROOT, target)}`);
-const browser = parseExcel(target, base);
+const itemStatusPath = resolveItemStatusPath(args, target);
+if (itemStatusPath) console.log(`  품목단순화: ${path.relative(ROOT, itemStatusPath)}`);
+const prevFile = findPrevAgingExcel(target);
+const prevPkg = prevFile ? readPrevMonths([prevFile.path], base, agingYearMonth(path.basename(target)), target)[0] : null;
+const browser = parseExcel(target, base, null, null, prevPkg, { itemStatusPath });
+const comparison = browser.uploaded.pkg_prev;
+if (comparison) console.log(`  Aging 전월대비: ${comparison.yearmonth} → ${browser.uploaded.base_yearmonth}`);
 const s = summarize(browser.uploaded);
 if (browser.missing) console.log(`  ⚠ 읽지 못한 시트: ${browser.missing}`);
 console.log(`  기준일 ${s.baseLabel} · PSI ${s.psiRows}행 · 판매계획 ${s.salesPlanSkus}품목 · 월 헤더 ${Object.values(s.monthLabels).join(' / ')}`);

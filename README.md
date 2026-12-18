@@ -127,7 +127,7 @@ npm run deploy:check-auth
 기타 옵션: `--dry-run`(올리지 않고 파싱 결과만), `--data-only`, `--code-only`,
 `--base http://127.0.0.1:8788`(로컬 테스트). 데이터만 반영하는 `npm run publish:data` 도 남아 있습니다.
 
-품목구분을 함께 갱신하려면 월간 리포트와 품목단순화 원본을 지정합니다.
+월간 리포트를 발행할 때 리포에서 파일명에 `품목단순화`가 들어간 엑셀 중 가장 최근에 수정된 원본을 함께 읽습니다. 다른 원본을 쓰려면 `--item-status`로 지정합니다.
 
 ```bash
 npm run deploy -- '26년 12월 건기식 Aging 리포트.xlsm' '--item-status=261016 품목단순화.xlsx'
