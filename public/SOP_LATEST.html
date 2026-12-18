@@ -1496,44 +1496,44 @@ body:not(.admin-mode) .snap-panel select,body:not(.admin-mode) .snap-panel butto
   <div class="kpi-wrap">
     <div class="kpi-wrap-head">
       <div class="kpi-wrap-title">SCM 운영지표</div>
-      <div class="kpi-wrap-sub">관리목표 대비 현재 실적 · 당월 현재고 기준</div>
+      <div class="kpi-wrap-sub">관리목표 대비 현재 실적 · 당월 재고 Aging 기준</div>
     </div>
     <div class="goal-grid" style="grid-template-columns:repeat(6,1fr);margin-bottom:0;">
-      <div class="goal-card kpi-focus warn" id="strategyTotalCard">
+      <div class="goal-card kpi-focus" id="strategyTotalCard">
         <h3>① 총 재고금액</h3>
         <div class="kpi-current-label">현재 실적</div>
-        <div class="kpi-current red" id="strategyTotalCurrent">52.4억원</div>
+        <div class="kpi-current" id="strategyTotalCurrent">—</div>
         <div class="kpi-target"><span>목표</span><strong>80.0억원</strong></div>
-        <div class="kpi-delta bad" id="strategyTotalDelta">▲ 목표 대비 12.4억원 초과</div>
+        <div class="kpi-delta" id="strategyTotalDelta"></div>
         <div class="kpi-comment">판매/입고 조정으로 총 재고금액 감축 관리가 필요합니다.</div>
-        <span class="tag y" id="strategyTotalStatus">감축 필요</span>
+        <span class="tag" id="strategyTotalStatus"></span>
       </div>
       <div class="goal-card kpi-focus" id="strategyRiskAmtCard">
         <h3>② 위험재고 합계</h3>
         <div class="kpi-current-label">현재 실적</div>
-        <div class="kpi-current" id="strategyRiskAmtCurrent">0.9억원</div>
+        <div class="kpi-current" id="strategyRiskAmtCurrent">—</div>
         <div class="kpi-target"><span>목표</span><strong>1.0억원 이하</strong></div>
-        <div class="kpi-delta good" id="strategyRiskAmtDelta">▼ 목표 대비 0.1억원 낮음</div>
+        <div class="kpi-delta" id="strategyRiskAmtDelta"></div>
         <div class="kpi-comment">위험재고 = 12개월 미만 전체(12·9·7·6개월 미만) + 환입 + 유효기간 초과.</div>
-        <span class="tag g" id="strategyRiskAmtStatus">매우 우수</span>
+        <span class="tag" id="strategyRiskAmtStatus"></span>
       </div>
       <div class="goal-card kpi-focus" id="strategyExpCard">
         <h3>③ 유효기간 초과</h3>
         <div class="kpi-current-label">현재 실적</div>
-        <div class="kpi-current" id="strategyExpCurrent">0.0억원</div>
+        <div class="kpi-current" id="strategyExpCurrent">—</div>
         <div class="kpi-target"><span>목표</span><strong>0.0억원 유지</strong></div>
-        <div class="kpi-delta good" id="strategyExpDelta">▼ 목표 대비 0.0억원 유지</div>
-        <div class="kpi-comment">초과 재고 발생 없음. 사전 센싱으로 손실성 재고 전환을 차단합니다.</div>
-        <span class="tag g" id="strategyExpStatus">매우 우수</span>
+        <div class="kpi-delta" id="strategyExpDelta"></div>
+        <div class="kpi-comment">유효기간 초과 재고 기준. 사전 센싱으로 손실성 재고 전환을 차단합니다.</div>
+        <span class="tag" id="strategyExpStatus"></span>
       </div>
       <div class="goal-card kpi-focus" id="strategy6mCard">
         <h3>④ 6개월 미만</h3>
         <div class="kpi-current-label">현재 실적</div>
-        <div class="kpi-current" id="strategy6mCurrent">0.0억원</div>
+        <div class="kpi-current" id="strategy6mCurrent">—</div>
         <div class="kpi-target"><span>목표</span><strong>0.0억원 관리</strong></div>
-        <div class="kpi-delta good" id="strategy6mDelta">▼ 목표 대비 0.0억원 유지</div>
+        <div class="kpi-delta" id="strategy6mDelta"></div>
         <div class="kpi-comment">6개월 미만 재고 기준. 발생 시 SKU별 판매/소진 의사결정을 확정합니다.</div>
-        <span class="tag g" id="strategy6mStatus">매우 우수</span>
+        <span class="tag" id="strategy6mStatus"></span>
       </div>
       <div class="goal-card kpi-focus warn" id="strategyRiskCard">
         <h3>⑤ RISK SKU</h3>
@@ -2370,12 +2370,22 @@ function agingAdjustedTotals(row){
   const excluded=AGING_ADJUSTED_BUCKETS.reduce((sum,cat)=>sum+(Number(row[cat])||0),0);
   return {...row,...Object.fromEntries(AGING_ADJUSTED_BUCKETS.map(cat=>[cat,0])),'계':Math.max(0,(Number(row['계'])||0)-excluded)};
 }
+function agingReportCurrentTrendKey(trend){
+  const ym=agingYearMonthForKey(CURRENT_DETAIL_MONTH);
+  const label=ym?`${Number(ym.slice(-2))}월`:UPLOADED?.hyunhwang_current_label;
+  return label&&Object.hasOwn(trend,label)?label:CURRENT_DETAIL_MONTH;
+}
+function getAgingReportCurrent(trend=getTrendData(),key=agingReportCurrentTrendKey(trend)){
+  const row={...trend[key]};
+  for(const [bucket,value] of Object.entries(getKpiCurr()||{})){
+    if(value!=null) row[bucket]=value;
+  }
+  return agingAdjustmentApplies()?agingAdjustedTotals(row):row;
+}
 function getAgingReportTrend(){
   const trend=getTrendData();
-  if(!agingAdjustmentApplies()) return trend;
-  const label=`${Number(AGING_ADJUSTED_MONTH.slice(-2))}월`;
-  const key=Object.hasOwn(trend,label)?label:CURRENT_DETAIL_MONTH;
-  return trend[key]?{...trend,[key]:agingAdjustedTotals(trend[key])}:trend;
+  const key=agingReportCurrentTrendKey(trend);
+  return trend[key]?{...trend,[key]:getAgingReportCurrent(trend,key)}:trend;
 }
 function getAgingReportBuckets(data,month){
   if(!data||!agingAdjustmentApplies(month)) return data;
@@ -5262,16 +5272,14 @@ const HIT_TREND_DEFAULT=[
 
 // ═══════════ KPI 카드 동적 렌더 ════════════════════════════
 function renderKPICards(){
-  const td=getAgingReportTrend();
-  const curr=td[CURRENT_DETAIL_MONTH]||{};
+  const td=getTrendData();
+  const curr=getAgingReportCurrent(td);
   // 직전 스냅샷 찾기 (날짜 정렬 기준)
   const ORDER=['3/31','4/30','5/18','6/1'];
   const idx=ORDER.indexOf(CURRENT_DETAIL_MONTH);
   const prevKey=idx>0?ORDER[idx-1]:null;
   const prev=prevKey?td[prevKey]:null;
-  const kpiCurr=agingAdjustmentApplies()?agingAdjustedTotals(getKpiCurr()):getKpiCurr(); // 업로드 시 세부 kpi
-
-  function kpiVal(key){return kpiCurr?.[key]??curr[key]??0;}
+  function kpiVal(key){return curr[key]??0;}
   function prevVal(key){return prev?.[key]??null;}
   function badge(cur,pre,goodDir='down'){
     if(pre==null) return '';
@@ -5403,7 +5411,7 @@ function renderChAgingChart(){
   });
   var chartWrap=document.getElementById('chAgingChartWrap');
   if(chartWrap) chartWrap.style.height=(chData?Math.min(620,Math.max(400,allChs.length*38+90)):300)+'px';
-  const trendSnap=getAgingReportTrend()[CURRENT_DETAIL_MONTH]||{};
+  const trendSnap=getAgingReportCurrent();
   renderChSmallLabels(chData,ACT_CATS,ACT_COL,trendSnap);
   if(typeof Chart==='undefined'){
     renderChAgingFallback(chData,ACT_CATS,ACT_COL,trendSnap);
@@ -5479,7 +5487,10 @@ function renderChAgingChart(){
 
 // ═══════════ AGING 트렌드 ════════════════════════════════════
 const TREND_DATE_ORDER=['3/31','4/30','5/18','6/1'];
-const RISK_CATS_TREND=['12개월 미만','9개월 미만','7개월 미만','6개월 미만','환입','유효기간 초과'];
+const AGING_RISK_BUCKETS=['12개월 미만','9개월 미만','7개월 미만','6개월 미만','환입','유효기간 초과'];
+function agingRiskTotal(row){
+  return AGING_RISK_BUCKETS.reduce((sum,bucket)=>sum+(Number(row[bucket])||0),0);
+}
 let trendChart=null;
 function trendLabels(src){
   const monthNo=d=>{
@@ -5553,7 +5564,7 @@ function renderTrendRiskChart(labels, trendSrc){
     trendSrc=td;
   }
   // 미리 반올림하지 않는다 — KPI 카드 ②(위험재고 합계)와 같은 원값을 fmtAmt로 찍어야 숫자가 갈리지 않는다
-  const riskData=labels.map(dt=>RISK_CATS_TREND.reduce((s,c)=>(trendSrc[dt][c]||0)+s,0));
+  const riskData=labels.map(dt=>agingRiskTotal(trendSrc[dt]));
   const targetData=labels.map(()=>1);
 
   // 목표선의 좌측 '목표 1억' 캔버스 라벨은 제거했다. 그걸 그리려고 왼쪽 92px을 비워둬서
@@ -5748,7 +5759,8 @@ function renderMatrix(){
   /* 선택 월 데이터 없을 때 → 집계 표시 */
   if(!mxData){
     const trend=agingViewMode==='delivery'?getTrendData():getAgingReportTrend();
-    const snap=trend[mKey]||trend[CURRENT_DETAIL_MONTH]||{};
+    const snap=agingViewMode==='expiry'&&mKey===CURRENT_DETAIL_MONTH
+      ?getAgingReportCurrent():trend[mKey]||trend[CURRENT_DETAIL_MONTH]||{};
     let html=`<thead><tr><th class="ch-head">기준</th>`;
     cats.forEach(c=>html+=`<th style="color:#fff;background:${AGING_COL[c]||'#888'}">${c}</th>`);
     html+=`<th>합계</th></tr></thead><tbody>`;
@@ -5930,7 +5942,7 @@ function renderMatrix(){
     if(chF) parts.push(`품목군 ${chF}`);
     if(parts.length){
       fNote.style.display='block';
-      fNote.textContent=`※ 이 표에만 적용 중 (${parts.join(' · ')}) — 걸러진 건 이 표·SKU 드릴다운과 아래 품목군 전월대비(생산처만)입니다. 상단 KPI 카드와 재고 추이 차트는 현황 시트 기준 당월(${((agingAdjustmentApplies()?agingAdjustedTotals(getKpiCurr()):getKpiCurr())?.['계']??0).toFixed(2)}억) 그대로입니다.`;
+      fNote.textContent=`※ 이 표에만 적용 중 (${parts.join(' · ')}) — 걸러진 건 이 표·SKU 드릴다운과 아래 품목군 전월대비(생산처만)입니다. 상단 KPI 카드와 재고 추이 차트는 당월 전체 재고 기준(${(getAgingReportCurrent()['계']??0).toFixed(2)}억)입니다.`;
     }else fNote.style.display='none';
   }
 }
@@ -11109,13 +11121,10 @@ function _setStratCard(cardId,currId,deltaId,statusId,val,isGood,badText,goodTex
   if(status){status.textContent=isGood?goodStatus:badStatus;status.className='tag '+(isGood?'g':'y');}
 }
 function renderStrategyKpis(){
-  const td=getTrendData();
-  const curr=td[CURRENT_DETAIL_MONTH]||{};
-  const kpiCurr=getKpiCurr();
-  function kv(key){return kpiCurr?.[key]??curr[key]??0;}
+  const curr=getAgingReportCurrent();
 
   // ① 총 재고금액 (목표 80억원)
-  const totalAmt=kv('계'), totalTarget=80.0, totalGood=totalAmt<=totalTarget;
+  const totalAmt=curr['계']??0, totalTarget=80.0, totalGood=totalAmt<=totalTarget;
   const totalDiff=Math.abs(totalAmt-totalTarget);
   _setStratCard('strategyTotalCard','strategyTotalCurrent','strategyTotalDelta','strategyTotalStatus',
     totalAmt, totalGood,
@@ -11124,8 +11133,7 @@ function renderStrategyKpis(){
     '감축 필요','목표 달성');
 
   // ② 위험재고 합계 (목표 1.0억원 이하): 12개월 미만 이하 전체 + 환입 + 유효기간 초과
-  const RISK_KEYS=['12개월 미만','9개월 미만','7개월 미만','6개월 미만','환입','유효기간 초과'];
-  const riskAmt=RISK_KEYS.reduce((s,k)=>s+(kv(k)||0),0);
+  const riskAmt=agingRiskTotal(curr);
   const riskTarget=1.0, riskGood=riskAmt<=riskTarget;
   const riskDiff=Math.abs(riskAmt-riskTarget);
   _setStratCard('strategyRiskAmtCard','strategyRiskAmtCurrent','strategyRiskAmtDelta','strategyRiskAmtStatus',
@@ -11135,7 +11143,7 @@ function renderStrategyKpis(){
     '관리 필요', riskAmt===0?'위험재고 없음':'매우 우수');
 
   // ③ 유효기간 초과 (목표 0.0억원)
-  const expAmt=kv('유효기간 초과'), expGood=expAmt===0;
+  const expAmt=curr['유효기간 초과']??0, expGood=expAmt===0;
   _setStratCard('strategyExpCard','strategyExpCurrent','strategyExpDelta','strategyExpStatus',
     expAmt, expGood,
     `▲ ${fmtAmt(expAmt,'')}억 초과 발생`,
@@ -11143,7 +11151,7 @@ function renderStrategyKpis(){
     '즉시 처리','매우 우수');
 
   // ④ 6개월 미만 (목표 0.0억원)
-  const m6Amt=kv('6개월 미만'), m6Good=m6Amt===0;
+  const m6Amt=curr['6개월 미만']??0, m6Good=m6Amt===0;
   _setStratCard('strategy6mCard','strategy6mCurrent','strategy6mDelta','strategy6mStatus',
     m6Amt, m6Good,
     `▲ ${fmtAmt(m6Amt,'')}억 발생`,
